@@ -390,6 +390,44 @@ test("界面校验、两平台 0012 保留前导零、私域生成与失败回�
   assert.match(document.body.textContent, /订单管理/);
 });
 
+test("未选平台仅输入平台订单号不得自动选中平台或建单", async (t) => {
+  const h = await harness(t, { seed: false });
+  const { document, dialogOpen, click } = h;
+  const select = () => document.querySelector('select[name="platform"]');
+  await click("新增订单");
+  assert.equal(select().value, "");
+  assert.equal(select().selectedIndex, -1);
+
+  await h.typeOrderNo("0012");
+  assert.equal(select().value, "", "输入平台订单号后平台下拉仍应保持未选");
+  assert.equal(select().selectedIndex, -1);
+
+  h.fill(sample);
+  await click("提交订单");
+  assert.equal(h.alertText(), "请选择平台");
+  assert.equal(dialogOpen(), true);
+  assert.equal(select().value, "");
+  assert.equal(select().selectedIndex, -1);
+  assert.equal(
+    document.querySelector('[name="platform_order_no"]').value,
+    "0012",
+  );
+  assert.equal(document.querySelector('[name="customer"]').value, "测试甲");
+  assert.equal((await h.list()).length, 0);
+
+  await click("提交订单");
+  assert.equal(h.alertText(), "请选择平台");
+  assert.equal(dialogOpen(), true);
+  assert.equal((await h.list()).length, 0);
+
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("0012");
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  assert.equal((await h.list()).length, 1);
+  assert.deepEqual(h.cells(0).slice(0, 3), ["墨尔本XZ00001", "飞猪", "0012"]);
+});
+
 test("独立空库：销售录单后计调刷新分列显示平台号与独立内部编号", async (t) => {
   const h = await harness(t, { seed: false });
   const {

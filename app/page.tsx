@@ -206,18 +206,13 @@ export default function Home() {
     if (busy || askDiscard) return;
     const data = Object.fromEntries(new FormData(e.currentTarget));
     setError("");
-    const selectedPlatform = data.platform;
     if (modal === "new") {
-      if (
-        selectedPlatform !== "飞猪" &&
-        selectedPlatform !== "携程" &&
-        selectedPlatform !== "私域"
-      ) {
+      if (platform !== "飞猪" && platform !== "携程" && platform !== "私域") {
         setError("请选择平台");
         return;
       }
       if (
-        selectedPlatform !== "私域" &&
+        platform !== "私域" &&
         (typeof data.platform_order_no !== "string" ||
           data.platform_order_no.includes("\0") ||
           !data.platform_order_no.trim())
@@ -235,7 +230,7 @@ export default function Home() {
       } else {
         let updated: Order;
         if (modal === "new") {
-          const selected = selectedPlatform as Platform;
+          const selected = platform as Platform;
           const payload: Record<string, unknown> = {
             platform: selected,
             customer: data.customer,
@@ -536,7 +531,9 @@ export default function Home() {
                     平台
                     <select
                       name="platform"
-                      value={platform}
+                      ref={(el) => {
+                        if (el && platform === "") el.selectedIndex = -1;
+                      }}
                       onChange={(e) => {
                         setPlatform(e.target.value as Platform | "");
                         setPlatformOrderNo("");
