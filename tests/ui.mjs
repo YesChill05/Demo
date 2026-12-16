@@ -137,9 +137,11 @@ test("工作台表单联调：录单弹窗与平台字段", async (t) => {
   const beforeUrl = window.location.href;
   await click("新增订单");
   let dialog = document.querySelector("dialog");
+  assert.equal(document.querySelectorAll("dialog").length, 1);
   assert.equal(dialog.open, true);
   assert.equal(window.location.href, beforeUrl);
   assert.equal(rows().length, 7);
+  assert.ok(document.querySelector("main table"), "背景列表应保留");
   assert.equal(document.querySelectorAll("dialog table").length, 0);
   const platformInput = dialog.querySelector('[name="platform"]');
   const noInput = dialog.querySelector('[name="platform_order_no"]');
@@ -165,6 +167,11 @@ test("工作台表单联调：录单弹窗与平台字段", async (t) => {
     needs: "带行李",
   };
   const invalidCases = [
+    [
+      "同时未填平台订单号与平台标识",
+      { platform: "", platform_order_no: "" },
+      "请填写平台订单号",
+    ],
     [
       "删除平台订单号",
       { platform: "平台甲", platform_order_no: "" },
@@ -204,20 +211,42 @@ test("工作台表单联调：录单弹窗与平台字段", async (t) => {
       "测试甲",
       label,
     );
+    assert.equal(
+      dialog.querySelector('[name="platform"]').value,
+      String(patch.platform),
+      label + " 应保留平台标识输入",
+    );
+    assert.equal(
+      dialog.querySelector('[name="platform_order_no"]').value,
+      String(patch.platform_order_no),
+      label + " 应保留平台订单号输入",
+    );
   }
 
   // 任一关闭路径都要确认；取消放弃保持弹窗打开并保留输入。
+  fill({ ...base, platform: "  平台甲  ", platform_order_no: "  0012  " });
+  const assertDraftKept = () => {
+    const open = document.querySelector("dialog");
+    assert.equal(open.open, true);
+    assert.equal(open.querySelector('[name="customer"]').value, "测试甲");
+    assert.equal(
+      open.querySelector('[name="platform"]').value,
+      "  平台甲  ",
+    );
+    assert.equal(
+      open.querySelector('[name="platform_order_no"]').value,
+      "  0012  ",
+    );
+  };
   confirmResult = false;
   confirmCalls = 0;
   await run(() => document.querySelector('button[aria-label="关闭"]').click());
   assert.equal(confirmCalls, 1);
   assert.ok(confirmMessage);
-  assert.equal(document.querySelector("dialog").open, true);
-  assert.equal(document.querySelector('[name="customer"]').value, "测试甲");
+  assertDraftKept();
   await click("取消");
   assert.equal(confirmCalls, 2);
-  assert.equal(document.querySelector("dialog").open, true);
-  assert.equal(document.querySelector('[name="customer"]').value, "测试甲");
+  assertDraftKept();
   await run(() => {
     const event = new window.Event("cancel", {
       bubbles: true,
@@ -227,8 +256,7 @@ test("工作台表单联调：录单弹窗与平台字段", async (t) => {
     assert.equal(event.defaultPrevented, true);
   });
   assert.equal(confirmCalls, 3);
-  assert.equal(document.querySelector("dialog").open, true);
-  assert.equal(document.querySelector('[name="customer"]').value, "测试甲");
+  assertDraftKept();
 
   confirmResult = true;
   await click("取消");
@@ -243,7 +271,9 @@ test("工作台表单联调：录单弹窗与平台字段", async (t) => {
     platform: "  平台甲  ",
     platform_order_no: "  0012  ",
   });
+  const confirmsBeforeSubmit = confirmCalls;
   await click("提交订单");
+  assert.equal(confirmCalls, confirmsBeforeSubmit, "成功提交不应触发放弃确认");
   assert.equal(document.querySelector("dialog").open, false);
   assert.equal(rows().length, 8);
   const status = document.querySelector('[role="status"]');

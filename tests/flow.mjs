@@ -54,6 +54,8 @@ test("销售录单 → 计调比价 → 销售跟进", async (t) => {
   assert.equal((await orders.POST(req(input))).status, 403);
   const order = (await (await orders.POST(req(input, "sales"))).json()).data;
   assert.equal(order.departure, input.departure);
+  assert.equal(order.budget, input.budget);
+  assert.equal(order.needs, "");
   assert.equal(order.platform_order_no, "0012");
   assert.equal(order.platform, "平台甲");
   const act = (action, data, role) =>

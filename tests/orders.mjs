@@ -57,23 +57,46 @@ test("新增订单保存平台字段，历史记录缺值保持 null", async (t)
     initial.every((o) => o.platform_order_no === null && o.platform === null),
   );
 
-  const res = await postOrder(valid);
+  const res = await postOrder({
+    ...valid,
+    id: 999,
+    status: "done",
+    created_at: "2000-01-01T00:00:00.000Z",
+    quoted_at: "2000-01-01T00:00:00.000Z",
+  });
   assert.equal(res.status, 201);
   const created = (await res.json()).data;
+  assert.equal(created.id, 8);
+  assert.equal(created.customer, "测试甲");
+  assert.equal(created.phone, "+61 400 000 000");
+  assert.equal(created.destination, "墨尔本");
+  assert.equal(created.departure, "2027-06-01");
+  assert.equal(created.days, 1);
+  assert.equal(created.travelers, 2);
+  assert.equal(created.budget, 8000);
+  assert.equal(created.needs, "带行李");
   assert.equal(created.platform_order_no, "0012");
   assert.equal(created.platform, "平台甲");
   assert.equal(created.status, "pending");
-  assert.equal(created.budget, 8000);
-  assert.equal(typeof created.created_at, "string");
+  assert.equal(created.quoted_at, null);
+  assert.notEqual(created.created_at, "2000-01-01T00:00:00.000Z");
+  assert.ok(Number.isFinite(Date.parse(created.created_at)));
 
   const after = await getOrders();
   assert.equal(after.length, 8);
   assert.equal(after[0].id, created.id);
   assert.equal(after[0].platform_order_no, "0012");
   assert.equal(after[0].platform, "平台甲");
-  assert.ok(after.slice(1).every((o) => o.id < created.id));
-  assert.equal(after.at(-1).platform_order_no, null);
-  assert.equal(after.at(-1).platform, null);
+  assert.ok(
+    after.every((o, i) => i === 0 || after[i - 1].id > o.id),
+    "GET 应按 id 降序",
+  );
+  assert.ok(
+    after
+      .slice(1)
+      .every((o) => o.platform_order_no === null && o.platform === null),
+    "历史订单平台字段应保持 null",
+  );
 });
 
 test("平台字段仅去除首尾空白，保留大小写、内部字符和前导零", async (t) => {
@@ -126,6 +149,14 @@ test("平台字段校验失败、角色错误及缺预算均不写库", async (t
     const res = await postOrder(valid, role);
     assert.equal(res.status, 403);
     assert.deepEqual(await res.json(), { error: "当前角色无操作权限" });
+    const deniedInvalid = await postOrder(
+      { ...valid, platform_order_no: "" },
+      role,
+    );
+    assert.equal(deniedInvalid.status, 403);
+    assert.deepEqual(await deniedInvalid.json(), {
+      error: "当前角色无操作权限",
+    });
   }
   assert.equal((await getOrders()).length, 7);
 });
