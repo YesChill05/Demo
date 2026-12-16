@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
-import type { Role, Order, Supplier } from "../lib/types";
+import type { Platform, Role, Order, Supplier } from "../lib/types";
 import { Icon, Scene } from "./art";
 const titles = {
   all: "全部订单",
@@ -10,6 +10,7 @@ const titles = {
 };
 const money = (n: number) => "¥" + n.toLocaleString("zh-CN");
 const code = (n: number) => "XZ" + String(n).padStart(5, "0");
+const platforms = ["飞猪", "携程", "私域"] as const;
 async function api(path: string, role?: Role, data?: object) {
   const res = await fetch(
     "/api/" + path,
@@ -88,6 +89,9 @@ export default function Home() {
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
     [message, setMessage] = useState("");
+  const [platform, setPlatform] = useState<Platform | "">(""),
+    [platformOrderNo, setPlatformOrderNo] = useState(""),
+    [askDiscard, setAskDiscard] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const sales = role === "sales";
   const order = typeof modal === "object" ? modal : null;
@@ -104,7 +108,14 @@ export default function Home() {
   const shown = orders.filter(
     (o) =>
       (filter === "all" || filter === o.status) &&
-      matches(o.customer, o.phone, o.destination, code(o.id)),
+      matches(
+        o.customer,
+        o.phone,
+        o.destination,
+        code(o.id),
+        o.platform ?? "",
+        o.platform_order_no ?? "",
+      ),
   );
   const partners = suppliers.filter((s) =>
     matches(s.name, s.contact, s.region, s.phone),
@@ -131,14 +142,47 @@ export default function Home() {
     else dialog.current?.close();
   }, [modal]);
   useEffect(() => {
+    if (modal === "new" && platform === "") {
+      const select = dialog.current?.querySelector<HTMLSelectElement>(
+        'select[name="platform"]',
+      );
+      if (select) select.selectedIndex = -1;
+    }
+  }, [modal, platform]);
+  useEffect(() => {
     if (message) {
       const timer = setTimeout(() => setMessage(""), 3200);
       return () => clearTimeout(timer);
     }
   }, [message]);
+  function resetNewOrder() {
+    setPlatform("");
+    setPlatformOrderNo("");
+    setAskDiscard(false);
+  }
   function open(value: typeof modal) {
     setError("");
+    if (value === "new" || value === null) resetNewOrder();
     setModal(value);
+  }
+  function formDirty() {
+    if (modal !== "new") return false;
+    const fields = dialog.current?.querySelectorAll<
+      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+    >("form input[name], form select[name], form textarea[name]");
+    return [...(fields ?? [])].some((field) => field.value !== "");
+  }
+  function requestClose() {
+    if (busy) return;
+    if (askDiscard) {
+      setAskDiscard(false);
+      return;
+    }
+    if (modal === "new" && formDirty()) {
+      setAskDiscard(true);
+      return;
+    }
+    open(null);
   }
   function navigate(dir: boolean) {
     setDirectory(dir);
@@ -147,10 +191,30 @@ export default function Home() {
   }
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || askDiscard) return;
     const data = Object.fromEntries(new FormData(e.currentTarget));
-    setBusy(true);
     setError("");
+    const selectedPlatform = data.platform;
+    if (modal === "new") {
+      if (
+        selectedPlatform !== "飞猪" &&
+        selectedPlatform !== "携程" &&
+        selectedPlatform !== "私域"
+      ) {
+        setError("请选择平台");
+        return;
+      }
+      if (
+        selectedPlatform !== "私域" &&
+        (typeof data.platform_order_no !== "string" ||
+          data.platform_order_no.includes("\0") ||
+          !data.platform_order_no.trim())
+      ) {
+        setError("请填写平台订单号");
+        return;
+      }
+    }
+    setBusy(true);
     try {
       if (modal === "supplier") {
         const added = await api("suppliers", role, data);
@@ -159,14 +223,25 @@ export default function Home() {
       } else {
         let updated: Order;
         if (modal === "new") {
-          updated = await api("orders", role, {
-            ...data,
+          const selected = selectedPlatform as Platform;
+          const payload: Record<string, unknown> = {
+            platform: selected,
+            customer: data.customer,
+            phone: data.phone,
+            destination: data.destination,
+            departure: data.departure,
             days: +data.days,
             travelers: +data.travelers,
             budget: +data.budget,
-          });
+            needs: data.needs,
+          };
+          if (selected !== "私域")
+            payload.platform_order_no = data.platform_order_no;
+          updated = await api("orders", role, payload);
           setOrders([updated, ...orders]);
-          setMessage("订单已提交，等待计调比价");
+          setMessage(
+            "订单已提交，内部编号 " + code(updated.id) + "，等待计调比价",
+          );
         } else if (order && (assign || complete)) {
           const quotes = suppliers
             .filter((s) => data["p" + s.id])
@@ -304,7 +379,7 @@ export default function Home() {
                 placeholder={
                   directory
                     ? "搜索供应商、地区、联系人"
-                    : "搜索订单号、客户、目的地"
+                    : "搜索平台单号、内部编号、客户、目的地"
                 }
               />
             </div>
@@ -331,7 +406,9 @@ export default function Home() {
                         "服务说明",
                       ]
                     : [
-                        "目的地 / 订单号",
+                        "目的地 / 内部编号",
+                        "平台",
+                        "平台订单号",
                         "客户",
                         "出发日期",
                         "人数 / 天数",
@@ -366,6 +443,8 @@ export default function Home() {
                             </div>
                           </div>
                         </td>
+                        <td className="nowrap">{o.platform ?? "—"}</td>
+                        <td>{o.platform_order_no ?? "—"}</td>
                         <td>{o.customer}</td>
                         <td>{o.departure}</td>
                         <td>
@@ -400,9 +479,12 @@ export default function Home() {
       {message && <div role="status">{message}</div>}
       <dialog
         ref={dialog}
+        onClick={(e) => {
+          if (e.target === dialog.current) requestClose();
+        }}
         onCancel={(e) => {
           e.preventDefault();
-          if (!busy) open(null);
+          requestClose();
         }}
       >
         {modal && (
@@ -419,7 +501,7 @@ export default function Home() {
                 type="button"
                 disabled={busy}
                 aria-label="关闭"
-                onClick={() => open(null)}
+                onClick={requestClose}
               >
                 <Icon name="close" />
               </button>
@@ -427,6 +509,52 @@ export default function Home() {
             <div className="content">
               {modal === "new" ? (
                 <div className="grid">
+                  {askDiscard && (
+                    <div
+                      className="discard wide"
+                      role="alertdialog"
+                      aria-label="确认放弃"
+                    >
+                      <b>有未提交修改</b>
+                      <span>确认放弃本次录单？继续编辑将保留全部输入。</span>
+                    </div>
+                  )}
+                  <label>
+                    平台
+                    <select
+                      name="platform"
+                      value={platform}
+                      onChange={(e) => {
+                        setPlatform(e.target.value as Platform | "");
+                        setPlatformOrderNo("");
+                      }}
+                    >
+                      {platforms.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {platform === "私域" ? (
+                    <p className="hint">
+                      私域平台订单号由系统生成，无需填写或粘贴。
+                    </p>
+                  ) : (
+                    <label>
+                      平台订单号
+                      <input
+                        name="platform_order_no"
+                        value={platformOrderNo}
+                        onChange={(e) => setPlatformOrderNo(e.target.value)}
+                        placeholder={
+                          platform
+                            ? "填写或粘贴" + platform + "平台订单号"
+                            : "请先选择平台"
+                        }
+                      />
+                    </label>
+                  )}
                   <Input label="客户姓名" name="customer" max={50} />
                   <Input label="联系电话" name="phone" max={25} />
                   <Input
@@ -464,6 +592,11 @@ export default function Home() {
                       <span className={"tag " + order.status}>
                         {titles[order.status]}
                       </span>
+                      <p>
+                        平台 {order.platform ?? "—"}　平台订单号{" "}
+                        {order.platform_order_no ?? "—"}　内部编号{" "}
+                        {code(order.id)}
+                      </p>
                       <p>
                         {order.departure} 出发　预算 {money(order.budget)}
                       </p>
@@ -556,21 +689,38 @@ export default function Home() {
               {error && <p role="alert">{error}</p>}
             </div>
             <footer>
-              <button type="button" disabled={busy} onClick={() => open(null)}>
-                {order && !assign && !complete ? "关闭" : "取消"}
-              </button>
-              {(!order || assign || complete) && (
-                <button className="primary" disabled={busy || loading}>
-                  {busy
-                    ? "保存中…"
-                    : assign
-                      ? "确认回填"
-                      : complete
-                        ? "完成跟进"
-                        : directory
-                          ? "保存资料"
-                          : "提交订单"}
-                </button>
+              {askDiscard ? (
+                <>
+                  <button type="button" onClick={() => setAskDiscard(false)}>
+                    继续编辑
+                  </button>
+                  <button
+                    type="button"
+                    className="danger"
+                    onClick={() => open(null)}
+                  >
+                    放弃并关闭
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" disabled={busy} onClick={requestClose}>
+                    {order && !assign && !complete ? "关闭" : "取消"}
+                  </button>
+                  {(!order || assign || complete) && (
+                    <button className="primary" disabled={busy || loading}>
+                      {busy
+                        ? "保存中…"
+                        : assign
+                          ? "确认回填"
+                          : complete
+                            ? "完成跟进"
+                            : directory
+                              ? "保存资料"
+                              : "提交订单"}
+                    </button>
+                  )}
+                </>
               )}
             </footer>
           </form>

@@ -4,13 +4,26 @@ import { Worker } from "node:worker_threads";
 import { JSDOM } from "jsdom";
 import { createElement, act } from "react";
 
-import { pool } from "../lib/api.ts";
+import { pool, privateNoGenerator } from "../lib/api.ts";
 import * as orders from "../app/api/orders/route.ts";
 import * as suppliers from "../app/api/suppliers/route.ts";
 import { POST } from "../app/api/orders/[id]/[action]/route.ts";
 import Home from "../app/page.tsx";
 
-test("工作台表单联调", async (t) => {
+const sample = {
+  customer: "测试甲",
+  phone: "+61 400 000 000",
+  destination: "墨尔本",
+  departure: "2027-06-01",
+  days: 1,
+  travelers: 2,
+  budget: 8000,
+  needs: "备注带行李",
+};
+const privateNoRe =
+  /^SY-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+async function harness(t) {
   const db = new Worker(new URL("./database.js", import.meta.url));
   t.after(() => db.terminate());
   let seq = 0;
@@ -80,34 +93,297 @@ test("工作台表单联调", async (t) => {
       );
       button.click();
     });
+  const clickSelector = (selector) =>
+    run(() => {
+      const button = document.querySelector(selector);
+      assert.ok(button && !button.disabled, selector);
+      button.click();
+    });
   const fill = (data) => {
     for (const [name, value] of Object.entries(data))
       document.querySelector('[name="' + name + '"]').value = value;
   };
+  const choosePlatform = (value) =>
+    run(() => {
+      const select = document.querySelector('select[name="platform"]');
+      assert.ok(select, "平台下拉应存在");
+      select.value = value;
+      select.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+  const typeOrderNo = (value) =>
+    run(() => {
+      const input = document.querySelector('[name="platform_order_no"]');
+      assert.ok(input, "平台订单号输入框应存在");
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      ).set;
+      setter.call(input, value);
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+  const alertText = () =>
+    document.querySelector('[role="alert"]')?.textContent ?? "";
+  const dialogText = () => document.querySelector("dialog").textContent;
+  const dialogOpen = () => document.querySelector("dialog").open;
+  const rows = () => [...document.querySelectorAll("tbody tr")];
+  const cells = (index = 0) =>
+    [...rows()[index].querySelectorAll("td")].map((td) => td.textContent);
+  const list = async () => {
+    const res = await dispatch("/api/orders", { cache: "no-store" });
+    return (await res.json()).data;
+  };
   await run(() => root.render(createElement(Home)));
+  return {
+    window,
+    document,
+    run,
+    click,
+    clickSelector,
+    fill,
+    choosePlatform,
+    typeOrderNo,
+    alertText,
+    dialogText,
+    dialogOpen,
+    rows,
+    cells,
+    list,
+  };
+}
+
+test("工作台表单联调：弹窗保背景、提交显示内部编号、计调与销售完整流转", async (t) => {
+  const h = await harness(t);
+  const { document, cells, rows, dialogText, dialogOpen, run, click } = h;
   await click("新增订单");
-  fill({
+  assert.equal(h.window.location.href, "http://localhost/");
+  assert.equal(dialogOpen(), true);
+  assert.ok(document.querySelector("main"), "列表应保留在背景");
+  const select = document.querySelector('select[name="platform"]');
+  assert.deepEqual(
+    [...select.options].map((o) => [o.value, o.textContent]),
+    [
+      ["飞猪", "飞猪"],
+      ["携程", "携程"],
+      ["私域", "私域"],
+    ],
+  );
+  assert.equal(select.value, "");
+  assert.equal(cells(1)[1], "—");
+  assert.equal(cells(1)[2], "—");
+
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("0012");
+  h.fill({
+    ...sample,
     customer: "测试客户",
     phone: "13900000000",
+    destination: "南京",
     departure: "2027-06-01",
     days: 3,
     travelers: 2,
     budget: 8000,
-    destination: "南京",
+    needs: "",
   });
   await click("提交订单");
-  const row = () => document.querySelector("tbody tr").textContent;
-  assert.match(row(), /测试客户.*待计调/);
+  assert.equal(dialogOpen(), false);
+  assert.equal(await h.list().then((x) => x.length), 8);
+  assert.match(
+    document.querySelector('[role="status"]').textContent,
+    /内部编号 XZ00008/,
+  );
+  assert.deepEqual(cells(0).slice(0, 4), [
+    "南京XZ00008",
+    "飞猪",
+    "0012",
+    "测试客户",
+  ]);
+  assert.match(cells(0)[7], /待计调/);
+  assert.equal(cells(1)[1], "—");
+  assert.equal(cells(1)[2], "—");
+
   await click("计调");
   await click("比价回填");
-  fill({ p1: 6100, p2: 6000, p3: 6400, remark: "含门票" });
-  document.querySelector('[name=selected][value="2"]').click();
+  assert.match(dialogText(), /平台 飞猪/);
+  assert.match(dialogText(), /平台订单号 0012/);
+  assert.match(dialogText(), /内部编号 XZ00008/);
+  h.fill({ p1: 6100, p2: 6000, p3: 6400, remark: "含门票" });
+  await run(() => {
+    document.querySelector('[name=selected][value="2"]').click();
+  });
   await click("确认回填");
-  assert.match(row(), /待销售跟进/);
+  assert.match(cells(0)[7], /待销售跟进/);
+  assert.deepEqual(cells(0).slice(1, 3), ["飞猪", "0012"]);
   await click("销售");
   await click("跟进客户");
-  assert.match(document.querySelector("dialog").textContent, /含门票/);
-  fill({ feedback: "已确认" });
+  assert.match(dialogText(), /含门票/);
+  assert.match(dialogText(), /平台 飞猪/);
+  assert.match(dialogText(), /平台订单号 0012/);
+  h.fill({ feedback: "已确认" });
   await click("完成跟进");
-  assert.match(row(), /已完成/);
+  assert.match(cells(0)[7], /已完成/);
+  assert.deepEqual(cells(0).slice(1, 3), ["飞猪", "0012"]);
+  assert.equal(rows().length, 8);
+});
+
+test("平台切换清号、私域无输入通道、关闭保护与取消保留输入", async (t) => {
+  const h = await harness(t);
+  const {
+    document,
+    window,
+    dialogOpen,
+    dialogText,
+    click,
+    clickSelector,
+    run,
+  } = h;
+  await click("新增订单");
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("0012");
+  h.fill({ ...sample, customer: "切换测试" });
+  assert.equal(
+    document.querySelector('[name="platform_order_no"]').value,
+    "0012",
+  );
+  await h.choosePlatform("携程");
+  assert.equal(
+    document.querySelector('[name="platform_order_no"]').value,
+    "",
+    "切换平台应清空旧平台单号",
+  );
+  await h.typeOrderNo("0099");
+  await h.choosePlatform("私域");
+  assert.equal(
+    document.querySelector('[name="platform_order_no"]'),
+    null,
+    "私域不应提供平台单号输入或粘贴通道",
+  );
+  assert.match(dialogText(), /私域平台订单号由系统生成/);
+  await h.choosePlatform("飞猪");
+  assert.equal(document.querySelector('[name="platform_order_no"]').value, "");
+  await h.typeOrderNo("0088");
+  assert.equal(
+    document.querySelector('[name="platform_order_no"]').value,
+    "0088",
+  );
+
+  await click("取消");
+  assert.equal(dialogOpen(), true);
+  assert.match(dialogText(), /有未提交修改/);
+  assert.equal(document.querySelector('[name="customer"]').value, "切换测试");
+  assert.equal(
+    document.querySelector('[name="platform_order_no"]').value,
+    "0088",
+  );
+  await click("继续编辑");
+  assert.doesNotMatch(dialogText(), /有未提交修改/);
+  assert.equal(dialogOpen(), true);
+  assert.equal(document.querySelector('[name="customer"]').value, "切换测试");
+
+  await run(() => {
+    const dialog = document.querySelector("dialog");
+    dialog.dispatchEvent(
+      new window.Event("cancel", { bubbles: false, cancelable: true }),
+    );
+  });
+  assert.equal(dialogOpen(), true);
+  assert.match(dialogText(), /有未提交修改/);
+  await click("继续编辑");
+  await clickSelector('[aria-label="关闭"]');
+  assert.match(dialogText(), /有未提交修改/);
+  assert.equal(dialogOpen(), true);
+  await click("放弃并关闭");
+  assert.equal(dialogOpen(), false);
+  assert.equal((await h.list()).length, 7);
+
+  await click("新增订单");
+  assert.equal(document.querySelector('select[name="platform"]').value, "");
+  assert.equal(document.querySelector('[name="platform_order_no"]').value, "");
+  await click("取消");
+  assert.equal(dialogOpen(), false);
+  assert.equal((await h.list()).length, 7);
+});
+
+test("界面校验、两平台 0012 保留前导零、私域生成与失败回滚", async (t) => {
+  const h = await harness(t);
+  const { document, dialogOpen, dialogText, click } = h;
+  const originalCreate = privateNoGenerator.create;
+  t.after(() => {
+    privateNoGenerator.create = originalCreate;
+  });
+
+  await click("新增订单");
+  h.fill(sample);
+  await click("提交订单");
+  assert.equal(h.alertText(), "请选择平台");
+  assert.equal(dialogOpen(), true);
+  assert.equal((await h.list()).length, 7);
+
+  await h.choosePlatform("飞猪");
+  await click("提交订单");
+  assert.equal(h.alertText(), "请填写平台订单号");
+  assert.equal(document.querySelector('[name="customer"]').value, "测试甲");
+  await h.typeOrderNo("   ");
+  await click("提交订单");
+  assert.equal(h.alertText(), "请填写平台订单号");
+  assert.equal((await h.list()).length, 7);
+
+  await h.typeOrderNo("0012");
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  assert.deepEqual(h.cells(0).slice(1, 3), ["飞猪", "0012"]);
+  assert.match(h.cells(0)[7], /待计调/);
+
+  await click("新增订单");
+  await h.choosePlatform("携程");
+  await h.typeOrderNo("0012");
+  h.fill(sample);
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  assert.deepEqual(h.cells(0).slice(1, 3), ["携程", "0012"]);
+  const saved = await h.list();
+  assert.equal(saved.length, 9);
+  assert.deepEqual(
+    saved.slice(0, 2).map((order) => [order.platform, order.platform_order_no]),
+    [
+      ["携程", "0012"],
+      ["飞猪", "0012"],
+    ],
+  );
+
+  await click("新增订单");
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("  00aB-12  ");
+  h.fill(sample);
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  assert.deepEqual(h.cells(0).slice(1, 3), ["飞猪", "00aB-12"]);
+
+  await click("新增订单");
+  await h.choosePlatform("私域");
+  h.fill(sample);
+  privateNoGenerator.create = () => {
+    throw Error("注入异常");
+  };
+  await click("提交订单");
+  assert.equal(h.alertText(), "私域平台订单号生成失败");
+  assert.equal(dialogOpen(), true);
+  assert.equal(document.querySelector('[name="customer"]').value, "测试甲");
+  assert.equal((await h.list()).length, 10);
+  privateNoGenerator.create = originalCreate;
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  assert.equal(h.cells(0)[1], "私域");
+  assert.match(h.cells(0)[2], privateNoRe);
+  assert.match(
+    document.querySelector('[role="status"]').textContent,
+    /XZ00011/,
+  );
+  const afterPrivate = await h.list();
+  assert.equal(afterPrivate.length, 11);
+  assert.equal(afterPrivate[0].platform, "私域");
+  assert.match(afterPrivate[0].platform_order_no, privateNoRe);
+  assert.equal(afterPrivate[0].platform_order_no, h.cells(0)[2]);
+  assert.equal(h.cells(10)[1], "—");
+  assert.equal(h.cells(10)[2], "—");
+  assert.match(document.body.textContent, /订单管理/);
 });
