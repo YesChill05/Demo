@@ -15,6 +15,9 @@ try {
     );
   await client.query("COMMIT");
   console.log("数据库初始化完成");
+} catch (error) {
+  await client.query("ROLLBACK").catch(() => {});
+  throw error;
 } finally {
   await client.end();
 }

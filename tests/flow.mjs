@@ -35,6 +35,8 @@ test("销售录单 → 计调比价 → 销售跟进", async (t) => {
   );
   await assert.rejects(db.query("DELETE FROM suppliers"), /仅可新增/);
   const input = {
+    platform: "飞猪",
+    platform_order_no: "0012",
     customer: "陈",
     phone: "13900000000",
     departure: "2027-06-01",
@@ -46,6 +48,8 @@ test("销售录单 → 计调比价 → 销售跟进", async (t) => {
   assert.equal((await orders.POST(req(input))).status, 403);
   const order = (await (await orders.POST(req(input, "sales"))).json()).data;
   assert.equal(order.departure, input.departure);
+  assert.equal(order.platform, "飞猪");
+  assert.equal(order.platform_order_no, "0012");
   const act = (action, data, role) =>
     POST(req(data, role), {
       params: Promise.resolve({ id: String(order.id), action }),

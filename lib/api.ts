@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import pg from "pg";
 import type { Role } from "./types.ts";
 const shared = globalThis as typeof globalThis & { travelPool?: pg.Pool };
@@ -59,6 +60,25 @@ export async function body(request: Request, role: Role) {
   );
   return data;
 }
+const privateNoPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const privateNoGenerator = {
+  create: () => randomUUID(),
+};
+export function privateOrderNo() {
+  let value: string;
+  try {
+    value = privateNoGenerator.create();
+  } catch {
+    throw new Failure(500, "私域平台订单号生成失败");
+  }
+  check(
+    typeof value === "string" && privateNoPattern.test(value),
+    "私域平台订单号生成失败",
+    500,
+  );
+  return "SY-" + value;
+}
 export async function respond(run: () => Promise<unknown>, status = 200) {
   try {
     return Response.json(
@@ -68,8 +88,15 @@ export async function respond(run: () => Promise<unknown>, status = 200) {
   } catch (e) {
     if (e instanceof Failure)
       return Response.json({ error: e.message }, { status: e.status });
-    if ((e as { code?: string }).code === "23505")
+    const error = e as { code?: string; constraint?: string };
+    if (error.code === "23505") {
+      if (error.constraint === "orders_private_no_uidx")
+        return Response.json(
+          { error: "私域平台订单号生成失败" },
+          { status: 500 },
+        );
       return Response.json({ error: "供应商已存在" }, { status: 409 });
+    }
     console.error(e);
     return Response.json(
       { error: "服务异常，请检查数据库连接及初始化状态" },
