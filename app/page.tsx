@@ -99,8 +99,11 @@ export default function Home() {
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
-    [dirty, setDirty] = useState(false);
+    [dirty, setDirty] = useState(false),
+    [platform, setPlatform] = useState(""),
+    [platformOrderNo, setPlatformOrderNo] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
+  const externalPlatform = platform === "飞猪" || platform === "携程";
   const sales = role === "sales";
   const order = typeof modal === "object" ? modal : null;
   const assign = order?.status === "pending" && !sales,
@@ -151,7 +154,14 @@ export default function Home() {
   function open(value: typeof modal) {
     setError("");
     setDirty(false);
+    setPlatform("");
+    setPlatformOrderNo("");
     setModal(value);
+  }
+  function changePlatform(next: string) {
+    if (next === platform) return;
+    setPlatform(next);
+    setPlatformOrderNo("");
   }
   function requestClose(after?: () => void) {
     if (busy) return;
@@ -178,21 +188,32 @@ export default function Home() {
       } else {
         let updated: Order;
         if (modal === "new") {
-          const platform_order_no = requiredFormText(
-            data.platform_order_no,
-            "请填写平台订单号",
-          );
-          const platform = requiredFormText(data.platform, "请填写平台标识");
-          updated = await api("orders", role, {
-            ...data,
-            platform_order_no,
-            platform,
+          const platformValue =
+            typeof data.platform === "string" ? data.platform : "";
+          if (!["飞猪", "携程", "私域"].includes(platformValue))
+            throw Error("请选择平台");
+          const { platform_order_no: rawOrderNo, ...rest } = data;
+          const payload: Record<string, unknown> = {
+            ...rest,
+            platform: platformValue,
             days: +data.days,
             travelers: +data.travelers,
             budget: +data.budget,
-          });
+          };
+          if (platformValue !== "私域")
+            payload.platform_order_no = requiredFormText(
+              rawOrderNo,
+              "请填写平台订单号",
+            );
+          updated = await api("orders", role, payload);
           setOrders([updated, ...orders]);
-          setMessage(`订单 ${code(updated.id)} 已提交，等待计调比价`);
+          const privateLabel =
+            updated.platform === "私域" && updated.platform_order_no
+              ? `平台单号 ${updated.platform_order_no}，`
+              : "";
+          setMessage(
+            `订单 ${code(updated.id)} 已提交，${privateLabel}等待计调比价`,
+          );
         } else if (order && (assign || complete)) {
           const quotes = suppliers
             .filter((s) => data["p" + s.id])
@@ -459,18 +480,42 @@ export default function Home() {
                 <div className="grid">
                   <Input label="客户姓名" name="customer" max={50} />
                   <Input label="联系电话" name="phone" max={25} />
-                  <Input
-                    label="平台标识"
-                    name="platform"
-                    required={false}
-                    placeholder="例如 平台甲"
-                  />
-                  <Input
-                    label="平台订单号"
-                    name="platform_order_no"
-                    required={false}
-                    placeholder="例如 0012（保留前导零）"
-                  />
+                  <label>
+                    平台标识
+                    <select
+                      name="platform"
+                      ref={(el) => {
+                        if (el && platform === "") el.selectedIndex = -1;
+                      }}
+                      onChange={(event) => changePlatform(event.target.value)}
+                    >
+                      {["飞猪", "携程", "私域"].map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {externalPlatform ? (
+                    <label>
+                      平台订单号
+                      <input
+                        required={false}
+                        name="platform_order_no"
+                        type="text"
+                        maxLength={80}
+                        value={platformOrderNo}
+                        onChange={(event) =>
+                          setPlatformOrderNo(event.target.value)
+                        }
+                        placeholder="例如 0012（保留前导零）"
+                      />
+                    </label>
+                  ) : platform === "私域" ? (
+                    <p className="wide hint">
+                      私域平台订单号由系统在提交后自动生成。
+                    </p>
+                  ) : null}
                   <Input
                     label="目的地"
                     name="destination"

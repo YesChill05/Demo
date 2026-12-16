@@ -20,7 +20,8 @@ body {
 }
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
   color: inherit;
 }
@@ -258,7 +259,8 @@ h2 small {
 .search,
 .refresh,
 input,
-textarea {
+textarea,
+select {
   border-radius: 8px;
   border: 1px solid #dce4ea;
   padding: 9px 12px;
@@ -288,6 +290,7 @@ textarea {
 }
 input:focus,
 textarea:focus,
+select:focus,
 .search:focus-within {
   outline: 2px solid #a6dbd2;
 }
@@ -418,6 +421,11 @@ label {
 }
 .wide {
   grid-column: 1/-1;
+}
+.hint {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
 }
 textarea {
   min-height: 80px;
