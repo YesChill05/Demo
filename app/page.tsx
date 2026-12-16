@@ -138,8 +138,11 @@ export default function Home() {
     void reload();
   }, []);
   useEffect(() => {
-    if (modal) dialog.current?.showModal();
-    else dialog.current?.close();
+    const el = dialog.current;
+    if (!el) return;
+    if (modal) {
+      if (!el.open) el.showModal();
+    } else if (el.open) el.close();
   }, [modal]);
   useEffect(() => {
     if (modal === "new" && platform === "") {
@@ -180,6 +183,15 @@ export default function Home() {
     }
     if (modal === "new" && formDirty()) {
       setAskDiscard(true);
+      return;
+    }
+    open(null);
+  }
+  function handleDialogClose() {
+    if (!modal) return;
+    if (modal === "new" && formDirty()) {
+      setAskDiscard(true);
+      dialog.current?.showModal();
       return;
     }
     open(null);
@@ -486,6 +498,7 @@ export default function Home() {
           e.preventDefault();
           requestClose();
         }}
+        onClose={handleDialogClose}
       >
         {modal && (
           <form onSubmit={submit}>

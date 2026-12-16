@@ -514,6 +514,15 @@ test("关闭保护覆盖取消、关闭按钮、Esc、遮罩与确认放弃全�
         .querySelector("dialog")
         .dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
     });
+  const nativeEsc = () =>
+    run(() => {
+      const dialog = document.querySelector("dialog");
+      dialog.dispatchEvent(
+        new window.Event("cancel", { bubbles: false, cancelable: false }),
+      );
+      dialog.open = false;
+      dialog.dispatchEvent(new window.Event("close"));
+    });
 
   await click("新增订单");
   await h.choosePlatform("飞猪");
@@ -531,6 +540,11 @@ test("关闭保护覆盖取消、关闭按钮、Esc、遮罩与确认放弃全�
   preservedState();
 
   await esc();
+  dirtyState();
+  await click("继续编辑");
+  preservedState();
+
+  await nativeEsc();
   dirtyState();
   await click("继续编辑");
   preservedState();
@@ -562,6 +576,23 @@ test("关闭保护覆盖取消、关闭按钮、Esc、遮罩与确认放弃全�
     assert.equal(dialogOpen(), false);
     assert.equal((await h.list()).length, 7);
   }
+
+  await click("新增订单");
+  const cleanNativeEsc = () =>
+    run(() => {
+      const dialog = document.querySelector("dialog");
+      dialog.dispatchEvent(
+        new window.Event("cancel", { bubbles: false, cancelable: false }),
+      );
+      dialog.open = false;
+      dialog.dispatchEvent(new window.Event("close"));
+    });
+  await cleanNativeEsc();
+  assert.equal(dialogOpen(), false);
+  await click("新增订单");
+  assert.equal(dialogOpen(), true);
+  await click("取消");
+  assert.equal(dialogOpen(), false);
 
   await click("新增订单");
   await h.choosePlatform("携程");
