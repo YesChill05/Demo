@@ -23,8 +23,10 @@ travel-desk/
 │   ├── flow.mjs                       路由、状态冲突和数据约束测试
 │   ├── ui.mjs                         jsdom 组件与路由联调
 │   └── database.js                    UI 测试专用 PGlite 工作线程
+├── .github/workflows/ci.yml           持续集成：PR、main 与手动补跑检查
 ├── docs/
 │   ├── API.md                         HTTP 接口与调用示例
+│   ├── CI.md                          持续集成触发、版本核对与配置说明
 │   └── STRUCTURE.md                   本文
 ├── .env.example                       数据库连接配置模板
 ├── package.json                       依赖和命令
