@@ -302,7 +302,7 @@ table {
   width: 100%;
   border-collapse: collapse;
   text-align: left;
-  min-width: 900px;
+  min-width: 1040px;
 }
 td,
 th {
@@ -404,6 +404,7 @@ footer {
 }
 .content {
   padding: 23px 24px;
+  min-height: 0;
 }
 .grid {
   display: grid;

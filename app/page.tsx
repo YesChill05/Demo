@@ -10,6 +10,15 @@ const titles = {
 };
 const money = (n: number) => "¥" + n.toLocaleString("zh-CN");
 const code = (n: number) => "XZ" + String(n).padStart(5, "0");
+const show = (value: string | null | undefined) => value || "—";
+function requiredFormText(
+  value: FormDataEntryValue | null | undefined,
+  message: string,
+) {
+  if (typeof value !== "string" || value.includes("\0") || !value.trim())
+    throw Error(message);
+  return value.trim();
+}
 async function api(path: string, role?: Role, data?: object) {
   const res = await fetch(
     "/api/" + path,
@@ -32,6 +41,7 @@ function Input({
   number,
   placeholder,
   type = "text",
+  required = true,
 }: {
   label: string;
   name: string;
@@ -39,12 +49,13 @@ function Input({
   number?: number;
   placeholder?: string;
   type?: string;
+  required?: boolean;
 }) {
   return (
     <label>
       {label}
       <input
-        required
+        required={required}
         name={name}
         type={number ? "number" : type}
         maxLength={max}
@@ -87,7 +98,8 @@ export default function Home() {
   const [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
-    [message, setMessage] = useState("");
+    [message, setMessage] = useState(""),
+    [dirty, setDirty] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const sales = role === "sales";
   const order = typeof modal === "object" ? modal : null;
@@ -138,7 +150,14 @@ export default function Home() {
   }, [message]);
   function open(value: typeof modal) {
     setError("");
+    setDirty(false);
     setModal(value);
+  }
+  function requestClose(after?: () => void) {
+    if (busy) return;
+    if (dirty && !window.confirm("有未提交的修改，确定放弃并关闭吗？")) return;
+    open(null);
+    after?.();
   }
   function navigate(dir: boolean) {
     setDirectory(dir);
@@ -159,14 +178,21 @@ export default function Home() {
       } else {
         let updated: Order;
         if (modal === "new") {
+          const platform_order_no = requiredFormText(
+            data.platform_order_no,
+            "请填写平台订单号",
+          );
+          const platform = requiredFormText(data.platform, "请填写平台标识");
           updated = await api("orders", role, {
             ...data,
+            platform_order_no,
+            platform,
             days: +data.days,
             travelers: +data.travelers,
             budget: +data.budget,
           });
           setOrders([updated, ...orders]);
-          setMessage("订单已提交，等待计调比价");
+          setMessage(`订单 ${code(updated.id)} 已提交，等待计调比价`);
         } else if (order && (assign || complete)) {
           const quotes = suppliers
             .filter((s) => data["p" + s.id])
@@ -332,6 +358,8 @@ export default function Home() {
                       ]
                     : [
                         "目的地 / 订单号",
+                        "平台标识",
+                        "平台订单号",
                         "客户",
                         "出发日期",
                         "人数 / 天数",
@@ -366,6 +394,8 @@ export default function Home() {
                             </div>
                           </div>
                         </td>
+                        <td>{show(o.platform)}</td>
+                        <td>{show(o.platform_order_no)}</td>
                         <td>{o.customer}</td>
                         <td>{o.departure}</td>
                         <td>
@@ -402,11 +432,11 @@ export default function Home() {
         ref={dialog}
         onCancel={(e) => {
           e.preventDefault();
-          if (!busy) open(null);
+          requestClose();
         }}
       >
         {modal && (
-          <form onSubmit={submit}>
+          <form onSubmit={submit} onChange={() => setDirty(true)}>
             <div className="dialoghead">
               <h2>
                 {order
@@ -419,7 +449,7 @@ export default function Home() {
                 type="button"
                 disabled={busy}
                 aria-label="关闭"
-                onClick={() => open(null)}
+                onClick={() => requestClose()}
               >
                 <Icon name="close" />
               </button>
@@ -429,6 +459,18 @@ export default function Home() {
                 <div className="grid">
                   <Input label="客户姓名" name="customer" max={50} />
                   <Input label="联系电话" name="phone" max={25} />
+                  <Input
+                    label="平台标识"
+                    name="platform"
+                    required={false}
+                    placeholder="例如 平台甲"
+                  />
+                  <Input
+                    label="平台订单号"
+                    name="platform_order_no"
+                    required={false}
+                    placeholder="例如 0012（保留前导零）"
+                  />
                   <Input
                     label="目的地"
                     name="destination"
@@ -470,6 +512,8 @@ export default function Home() {
                       <p>
                         {order.customer}　{order.phone}
                       </p>
+                      <p>平台标识　{show(order.platform)}</p>
+                      <p>平台订单号　{show(order.platform_order_no)}</p>
                       <p>{order.needs || "无特殊需求"}</p>
                     </div>
                     {assign && (
@@ -480,10 +524,7 @@ export default function Home() {
                           <button
                             type="button"
                             className="link"
-                            onClick={() => {
-                              open(null);
-                              navigate(true);
-                            }}
+                            onClick={() => requestClose(() => navigate(true))}
                           >
                             前往供应商库补充资料
                           </button>
@@ -556,7 +597,11 @@ export default function Home() {
               {error && <p role="alert">{error}</p>}
             </div>
             <footer>
-              <button type="button" disabled={busy} onClick={() => open(null)}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => requestClose()}
+              >
                 {order && !assign && !complete ? "关闭" : "取消"}
               </button>
               {(!order || assign || complete) && (
