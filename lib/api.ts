@@ -42,6 +42,12 @@ export function field(value: unknown, max = 500, optional = false) {
   );
   return value.trim();
 }
+export function requiredText(value: unknown, message: string) {
+  check(typeof value === "string", message);
+  const trimmed = value.trim();
+  check(trimmed.length > 0 && !value.includes("\0"), message);
+  return trimmed;
+}
 export function phone(value: unknown) {
   const number = field(value, 25);
   check(

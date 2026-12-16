@@ -6,6 +6,7 @@ import {
   phone,
   integer,
   check,
+  requiredText,
 } from "../../../lib/api.ts";
 export function GET() {
   return respond(
@@ -16,6 +17,11 @@ export function GET() {
 export function POST(req: Request) {
   return respond(async () => {
     const b = await body(req, "sales");
+    const platformOrderNo = requiredText(
+      b.platform_order_no,
+      "请填写平台订单号",
+    );
+    const platform = requiredText(b.platform, "请填写平台标识");
     const date = field(b.departure, 10);
     check(
       /^[1-9]\d{3}-\d{2}-\d{2}$/.test(date) &&
@@ -25,7 +31,7 @@ export function POST(req: Request) {
     );
     return (
       await pool.query(
-        "INSERT INTO orders(customer,phone,destination,departure,days,travelers,budget,needs) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
+        "INSERT INTO orders(customer,phone,destination,departure,days,travelers,budget,needs,platform_order_no,platform) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
         [
           field(b.customer, 50),
           phone(b.phone),
@@ -35,6 +41,8 @@ export function POST(req: Request) {
           integer(b.travelers, 10000),
           integer(b.budget),
           field(b.needs, 500, true),
+          platformOrderNo,
+          platform,
         ],
       )
     ).rows[0];

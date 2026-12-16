@@ -19,6 +19,8 @@ export type Order = {
   travelers: number;
   budget: number;
   needs: string;
+  platform_order_no: string | null;
+  platform: string | null;
   status: "pending" | "quoted" | "done";
   quotes: Quote[] | null;
   selected: number | null;
