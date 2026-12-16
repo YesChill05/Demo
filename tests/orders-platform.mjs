@@ -351,3 +351,44 @@ test("接口：生成失败、格式不合、并发同号与供应商 409 保持
   assert.equal(res.status, 409);
   assert.deepEqual(await res.json(), { error: "供应商已存在" });
 });
+
+test("接口：私域编号顺序碰撞零额外写入且不自动重试", async (t) => {
+  const db = await connectDb(t, { withSeed: true });
+  const baseline = await countOrders(db);
+  assert.equal(baseline, 7);
+  const originalCreate = privateNoGenerator.create;
+  t.after(() => {
+    privateNoGenerator.create = originalCreate;
+  });
+  const fixed = "abcdef12-3456-4789-8abc-def012345678";
+  let calls = 0;
+  privateNoGenerator.create = () => {
+    calls += 1;
+    return fixed;
+  };
+
+  let res = await postOrder(privateInput);
+  assert.equal(res.status, 201);
+  const created = (await res.json()).data;
+  assert.equal(created.platform, "私域");
+  assert.equal(created.platform_order_no, "SY-" + fixed);
+  assert.equal(calls, 1);
+  assert.equal(await countOrders(db), baseline + 1);
+  const before = await db.query("SELECT * FROM orders ORDER BY id");
+
+  calls = 0;
+  res = await postOrder({ ...privateInput, customer: "碰撞测试" });
+  assert.equal(res.status, 500);
+  assert.deepEqual(await res.json(), {
+    error: "私域平台订单号生成失败",
+  });
+  assert.equal(calls, 1, "碰撞失败不得自动重试");
+  assert.equal(await countOrders(db), baseline + 1);
+  const after = await db.query("SELECT * FROM orders ORDER BY id");
+  assert.deepEqual(after.rows, before.rows);
+  const duplicates = await db.query(
+    "SELECT count(*)::int AS n FROM orders WHERE platform='私域' AND platform_order_no=$1",
+    ["SY-" + fixed],
+  );
+  assert.equal(duplicates.rows[0].n, 1);
+});

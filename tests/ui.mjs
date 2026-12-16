@@ -23,8 +23,10 @@ const sample = {
 const privateNoRe =
   /^SY-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-async function harness(t) {
-  const db = new Worker(new URL("./database.js", import.meta.url));
+async function harness(t, { seed = true } = {}) {
+  const db = new Worker(new URL("./database.js", import.meta.url), {
+    workerData: { seed },
+  });
   t.after(() => db.terminate());
   let seq = 0;
   pool.query = (sql, params) =>
@@ -386,4 +388,191 @@ test("界面校验、两平台 0012 保留前导零、私域生成与失败回�
   assert.equal(h.cells(10)[1], "—");
   assert.equal(h.cells(10)[2], "—");
   assert.match(document.body.textContent, /订单管理/);
+});
+
+test("独立空库：销售录单后计调刷新分列显示平台号与独立内部编号", async (t) => {
+  const h = await harness(t, { seed: false });
+  const {
+    document,
+    dialogOpen,
+    dialogText,
+    click,
+    clickSelector,
+    rows,
+    cells,
+  } = h;
+  assert.equal((await h.list()).length, 0);
+  assert.equal(rows().length, 0);
+
+  await click("新增订单");
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("0012");
+  h.fill({ ...sample, destination: "墨尔本" });
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  assert.match(
+    document.querySelector('[role="status"]').textContent,
+    /内部编号 XZ00001/,
+  );
+  assert.equal(rows().length, 1);
+  assert.deepEqual(cells(0).slice(0, 3), ["墨尔本XZ00001", "飞猪", "0012"]);
+
+  await click("计调");
+  await clickSelector('[aria-label="刷新"]');
+  assert.equal(rows().length, 1);
+  assert.deepEqual(cells(0).slice(0, 3), ["墨尔本XZ00001", "飞猪", "0012"]);
+  await click("比价回填");
+  assert.match(dialogText(), /平台 飞猪/);
+  assert.match(dialogText(), /平台订单号 0012/);
+  assert.match(dialogText(), /内部编号 XZ00001/);
+  await click("取消");
+  assert.equal(dialogOpen(), false);
+
+  await click("销售");
+  await click("新增订单");
+  await h.choosePlatform("私域");
+  h.fill({ ...sample, customer: "测试乙" });
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  assert.match(
+    document.querySelector('[role="status"]').textContent,
+    /内部编号 XZ00002/,
+  );
+  const privateNo = cells(0)[2];
+  assert.match(privateNo, privateNoRe);
+  assert.deepEqual(cells(0).slice(0, 2), ["墨尔本XZ00002", "私域"]);
+  assert.equal(rows().length, 2);
+
+  await click("计调");
+  await clickSelector('[aria-label="刷新"]');
+  assert.equal(rows().length, 2);
+  assert.deepEqual(cells(0).slice(0, 3), ["墨尔本XZ00002", "私域", privateNo]);
+  assert.deepEqual(cells(1).slice(0, 3), ["墨尔本XZ00001", "飞猪", "0012"]);
+  await click("比价回填");
+  assert.match(dialogText(), /平台 私域/);
+  assert.match(dialogText(), new RegExp("平台订单号 " + privateNo));
+  assert.match(dialogText(), /内部编号 XZ00002/);
+  const saved = await h.list();
+  assert.equal(saved.length, 2);
+  assert.deepEqual(
+    saved.map((order) => [order.id, order.platform, order.platform_order_no]),
+    [
+      [2, "私域", privateNo],
+      [1, "飞猪", "0012"],
+    ],
+  );
+});
+
+test("关闭保护覆盖取消、关闭按钮、Esc、遮罩与确认放弃全部路径", async (t) => {
+  const h = await harness(t);
+  const {
+    document,
+    window,
+    dialogOpen,
+    dialogText,
+    click,
+    clickSelector,
+    run,
+  } = h;
+  const dirtyState = () => {
+    assert.equal(dialogOpen(), true);
+    assert.match(dialogText(), /有未提交修改/);
+    assert.equal(
+      document.querySelector('select[name="platform"]').value,
+      "飞猪",
+    );
+    assert.equal(
+      document.querySelector('[name="platform_order_no"]').value,
+      "0077",
+    );
+    assert.equal(document.querySelector('[name="customer"]').value, "关闭测试");
+  };
+  const preservedState = () => {
+    assert.equal(dialogOpen(), true);
+    assert.doesNotMatch(dialogText(), /有未提交修改/);
+    assert.equal(
+      document.querySelector('select[name="platform"]').value,
+      "飞猪",
+    );
+    assert.equal(
+      document.querySelector('[name="platform_order_no"]').value,
+      "0077",
+    );
+    assert.equal(document.querySelector('[name="customer"]').value, "关闭测试");
+  };
+  const esc = () =>
+    run(() => {
+      document
+        .querySelector("dialog")
+        .dispatchEvent(
+          new window.Event("cancel", { bubbles: false, cancelable: true }),
+        );
+    });
+  const backdrop = () =>
+    run(() => {
+      document
+        .querySelector("dialog")
+        .dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+
+  await click("新增订单");
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("0077");
+  h.fill({ ...sample, customer: "关闭测试" });
+
+  await click("取消");
+  dirtyState();
+  await click("继续编辑");
+  preservedState();
+
+  await clickSelector('[aria-label="关闭"]');
+  dirtyState();
+  await click("继续编辑");
+  preservedState();
+
+  await esc();
+  dirtyState();
+  await click("继续编辑");
+  preservedState();
+
+  await backdrop();
+  dirtyState();
+  await click("继续编辑");
+  preservedState();
+
+  await click("取消");
+  dirtyState();
+  await clickSelector('[aria-label="关闭"]');
+  preservedState();
+  await backdrop();
+  dirtyState();
+  await click("放弃并关闭");
+  assert.equal(dialogOpen(), false);
+  assert.equal((await h.list()).length, 7);
+
+  for (const trigger of [
+    () => click("取消"),
+    () => clickSelector('[aria-label="关闭"]'),
+    esc,
+    backdrop,
+  ]) {
+    await click("新增订单");
+    assert.equal(dialogOpen(), true);
+    await trigger();
+    assert.equal(dialogOpen(), false);
+    assert.equal((await h.list()).length, 7);
+  }
+
+  await click("新增订单");
+  await h.choosePlatform("携程");
+  await click("取消");
+  assert.equal(dialogOpen(), true);
+  assert.match(dialogText(), /有未提交修改/);
+  assert.equal(document.querySelector('select[name="platform"]').value, "携程");
+  await click("继续编辑");
+  await backdrop();
+  assert.match(dialogText(), /有未提交修改/);
+  await click("放弃并关闭");
+  assert.equal(dialogOpen(), false);
+  assert.equal((await h.list()).length, 7);
 });
