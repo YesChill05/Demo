@@ -60,10 +60,7 @@ function trackOrderInserts() {
   let calls = 0;
   const query = pool.query;
   pool.query = (sql, params) => {
-    if (
-      typeof sql === "string" &&
-      /^\s*INSERT\s+INTO\s+orders\b/i.test(sql)
-    )
+    if (typeof sql === "string" && /^\s*INSERT\s+INTO\s+orders\b/i.test(sql))
       calls += 1;
     return query(sql, params);
   };
@@ -137,12 +134,12 @@ test("携程新增同样接受带首尾空格的 0012 并保留前导零", async
   assert.equal((await getOrders()).length, 8);
 });
 
-test("外部平台单号仅 trim 首尾并保留大小写和内部字符", async (t) => {
+test("外部平台单号仅 trim 首尾并保留大小写、内部空白和前导零", async (t) => {
   await setup(t);
-  const res = await postOrder(external("飞猪", "  Ab-0012  "));
+  const res = await postOrder(external("飞猪", "  Ab 0012  "));
   assert.equal(res.status, 201);
   const created = (await res.json()).data;
-  assert.equal(created.platform_order_no, "Ab-0012");
+  assert.equal(created.platform_order_no, "Ab 0012");
 });
 
 test("平台优先校验且非法或缺失平台均不写库", async (t) => {
@@ -210,10 +207,20 @@ test("飞猪、携程外部单号无效分支全部返回 400 且零写入", asy
 
 test("私域无须提供单号，生成 39 位 SY- 加小写 UUIDv4", async (t) => {
   await setup(t);
-  const res = await postOrder(privateInput);
+  const res = await postOrder({
+    ...privateInput,
+    id: 999,
+    status: "done",
+    created_at: "2000-01-01T00:00:00.000Z",
+    quoted_at: "2000-01-01T00:00:00.000Z",
+  });
   assert.equal(res.status, 201);
   const created = (await res.json()).data;
+  assert.equal(created.id, 8);
+  assert.equal(created.status, "pending");
   assert.equal(created.platform, "私域");
+  assert.equal(created.quoted_at, null);
+  assert.notEqual(created.created_at, "2000-01-01T00:00:00.000Z");
   assert.equal(created.platform_order_no.length, 39);
   assert.match(created.platform_order_no, privatePattern);
   assert.equal(created.platform_order_no.slice(0, 3), "SY-");
@@ -332,10 +339,7 @@ test("私域强制同号时一个 201、一个 500 且仅新增一行", async (t
 
     const after = await getOrders();
     assert.equal(after.length, 8);
-    assert.equal(
-      after.filter((o) => o.platform_order_no === fixed).length,
-      1,
-    );
+    assert.equal(after.filter((o) => o.platform_order_no === fixed).length, 1);
   } finally {
     privateOrderNo.generate = originalGenerate;
   }
@@ -372,8 +376,7 @@ test("增量迁移可重复执行、保留历史并建立私域唯一索引", as
   const legacy = (await db.query("SELECT * FROM orders ORDER BY id")).rows;
   assert.equal(legacy.length, 7);
 
-  for (let i = 0; i < 2; i++)
-    for (const sql of migrations) await db.query(sql);
+  for (let i = 0; i < 2; i++) for (const sql of migrations) await db.query(sql);
 
   const migrated = (await db.query("SELECT * FROM orders ORDER BY id")).rows;
   assert.equal(migrated.length, 7);

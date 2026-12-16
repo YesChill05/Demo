@@ -190,8 +190,33 @@ test("工作台表单联调：录单弹窗与 v2 平台单选", async (t) => {
     needs: "带行李",
   };
 
-  // 平台优先校验：未选平台提示“请选择平台”且零请求零新增。
+  // 候选外平台（含篡改下拉选项）界面同样拒绝。
   fill(base);
+  const forged = document.createElement("option");
+  forged.value = "平台甲";
+  forged.textContent = "平台甲";
+  platformSelect().appendChild(forged);
+  fill({ platform: "平台甲" });
+  assert.equal(platformSelect().value, "平台甲");
+  assert.equal(orderInput(), null);
+  const requestsBeforeForged = requests;
+  await click("提交订单");
+  d = dialog();
+  assert.equal(
+    d.querySelector(".content [role=alert]")?.textContent,
+    "请选择平台",
+  );
+  assert.equal(d.open, true);
+  assert.equal(rows().length, 7);
+  assert.equal(requests, requestsBeforeForged);
+  assert.equal(d.querySelector('[name="customer"]').value, "测试甲");
+  forged.remove();
+  fill({ platform: "" });
+  assert.equal(platformSelect().value, "");
+  assert.equal(platformSelect().selectedIndex, -1);
+  assert.equal(orderInput(), null);
+
+  // 平台优先校验：未选平台提示“请选择平台”且零请求零新增。
   const requestsBeforeInvalid = requests;
   await click("提交订单");
   d = dialog();
@@ -286,7 +311,21 @@ test("工作台表单联调：录单弹窗与 v2 平台单选", async (t) => {
   const assertDraftKept = () => {
     const open = dialog();
     assert.equal(open.open, true);
-    assert.equal(open.querySelector('[name="customer"]').value, "测试甲");
+    for (const [name, value] of [
+      ["customer", "测试甲"],
+      ["phone", "+61 400 000 000"],
+      ["destination", "墨尔本"],
+      ["departure", "2027-06-01"],
+      ["days", "1"],
+      ["travelers", "2"],
+      ["budget", "8000"],
+      ["needs", "带行李"],
+    ])
+      assert.equal(
+        open.querySelector(`[name="${name}"]`).value,
+        value,
+        name + " 应保留",
+      );
     assert.equal(open.querySelector('select[name="platform"]').value, "携程");
     assert.equal(
       open.querySelector('[name="platform_order_no"]').value,
@@ -484,4 +523,23 @@ test("工作台表单联调：录单弹窗与 v2 平台单选", async (t) => {
   const feizhuCells = findRowCells("XZ00008");
   assert.equal(feizhuCells[1].textContent, "飞猪");
   assert.equal(feizhuCells[2].textContent, "0012");
+
+  // 私域详情分开展示系统单号与内部编号。
+  await click("销售");
+  const privateDetailButton = rows()
+    .find((item) => item.textContent.includes("XZ00010"))
+    .querySelector("button");
+  assert.equal(privateDetailButton.textContent, "查看详情");
+  await run(() => privateDetailButton.click());
+  d = dialog();
+  assert.equal(d.open, true);
+  assert.match(d.querySelector("h2").textContent, /查看详情\s*·\s*XZ00010/);
+  const privateSummary = d.querySelector(".summary").textContent;
+  assert.match(privateSummary, /平台标识\s*私域/);
+  assert.ok(privateSummary.includes("平台订单号　" + privateNo));
+  assert.equal(d.querySelector("h2").textContent.includes(privateNo), false);
+  const confirmsBeforeDetailClose = confirmCalls;
+  await click("关闭");
+  assert.equal(confirmCalls, confirmsBeforeDetailClose);
+  assert.equal(dialog().open, false);
 });
