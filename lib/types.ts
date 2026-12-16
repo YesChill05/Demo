@@ -1,0 +1,30 @@
+export type Role = "sales" | "ops";
+export type Supplier = {
+  id: number;
+  name: string;
+  region: string;
+  contact: string;
+  phone: string;
+  notes: string;
+  created_at: string;
+};
+export type Quote = { supplierId: number; price: number };
+export type Order = {
+  id: number;
+  customer: string;
+  phone: string;
+  destination: string;
+  departure: string;
+  days: number;
+  travelers: number;
+  budget: number;
+  needs: string;
+  status: "pending" | "quoted" | "done";
+  quotes: Quote[] | null;
+  selected: number | null;
+  remark: string | null;
+  feedback: string | null;
+  created_at: string;
+  quoted_at: string | null;
+  completed_at: string | null;
+};

@@ -1,0 +1,581 @@
+"use client";
+import { useState, useEffect, useRef } from "react";
+import type { Role, Order, Supplier } from "../lib/types";
+import { Icon, Scene } from "./art";
+const titles = {
+  all: "全部订单",
+  pending: "待计调",
+  quoted: "待销售跟进",
+  done: "已完成",
+};
+const money = (n: number) => "¥" + n.toLocaleString("zh-CN");
+const code = (n: number) => "XZ" + String(n).padStart(5, "0");
+async function api(path: string, role?: Role, data?: object) {
+  const res = await fetch(
+    "/api/" + path,
+    role
+      ? {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-role": role },
+          body: JSON.stringify(data),
+        }
+      : { cache: "no-store" },
+  );
+  const json = await res.json();
+  if (!res.ok) throw Error(json.error);
+  return json.data;
+}
+function Input({
+  label,
+  name,
+  max = 80,
+  number,
+  placeholder,
+  type = "text",
+}: {
+  label: string;
+  name: string;
+  max?: number;
+  number?: number;
+  placeholder?: string;
+  type?: string;
+}) {
+  return (
+    <label>
+      {label}
+      <input
+        required
+        name={name}
+        type={number ? "number" : type}
+        maxLength={max}
+        min={number ? 1 : undefined}
+        max={number}
+        placeholder={placeholder || "请输入" + label}
+      />
+    </label>
+  );
+}
+function Note({
+  label,
+  name,
+  required = false,
+}: {
+  label: string;
+  name: string;
+  required?: boolean;
+}) {
+  return (
+    <label className="wide">
+      {label}
+      <textarea
+        name={name}
+        required={required}
+        maxLength={500}
+        placeholder={required ? "请记录客户沟通结果" : "选填，最多 500 字"}
+      />
+    </label>
+  );
+}
+export default function Home() {
+  const [orders, setOrders] = useState<Order[]>([]),
+    [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [role, setRole] = useState<Role>("sales"),
+    [directory, setDirectory] = useState(false);
+  const [filter, setFilter] = useState<keyof typeof titles>("all"),
+    [search, setSearch] = useState("");
+  const [modal, setModal] = useState<Order | "new" | "supplier" | null>(null);
+  const [busy, setBusy] = useState(false),
+    [loading, setLoading] = useState(true),
+    [error, setError] = useState(""),
+    [message, setMessage] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const sales = role === "sales";
+  const order = typeof modal === "object" ? modal : null;
+  const assign = order?.status === "pending" && !sales,
+    complete = order?.status === "quoted" && sales;
+  const action = (o: Order) =>
+    o.status === "pending" && !sales
+      ? "比价回填"
+      : o.status === "quoted" && sales
+        ? "跟进客户"
+        : "查看详情";
+  const matches = (...items: string[]) =>
+    items.join(" ").toLowerCase().includes(search.trim().toLowerCase());
+  const shown = orders.filter(
+    (o) =>
+      (filter === "all" || filter === o.status) &&
+      matches(o.customer, o.phone, o.destination, code(o.id)),
+  );
+  const partners = suppliers.filter((s) =>
+    matches(s.name, s.contact, s.region, s.phone),
+  );
+  const supplier = (id: number) => suppliers.find((s) => s.id === id);
+  async function reload() {
+    setError("");
+    setLoading(true);
+    try {
+      const [a, b] = await Promise.all([api("orders"), api("suppliers")]);
+      setOrders(a);
+      setSuppliers(b);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => {
+    void reload();
+  }, []);
+  useEffect(() => {
+    if (modal) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [modal]);
+  useEffect(() => {
+    if (message) {
+      const timer = setTimeout(() => setMessage(""), 3200);
+      return () => clearTimeout(timer);
+    }
+  }, [message]);
+  function open(value: typeof modal) {
+    setError("");
+    setModal(value);
+  }
+  function navigate(dir: boolean) {
+    setDirectory(dir);
+    setSearch("");
+    setFilter("all");
+  }
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const data = Object.fromEntries(new FormData(e.currentTarget));
+    setBusy(true);
+    setError("");
+    try {
+      if (modal === "supplier") {
+        const added = await api("suppliers", role, data);
+        setSuppliers([added, ...suppliers]);
+        setMessage("供应商资料已保存");
+      } else {
+        let updated: Order;
+        if (modal === "new") {
+          updated = await api("orders", role, {
+            ...data,
+            days: +data.days,
+            travelers: +data.travelers,
+            budget: +data.budget,
+          });
+          setOrders([updated, ...orders]);
+          setMessage("订单已提交，等待计调比价");
+        } else if (order && (assign || complete)) {
+          const quotes = suppliers
+            .filter((s) => data["p" + s.id])
+            .map((s) => ({ supplierId: s.id, price: +data["p" + s.id] }));
+          updated = await api(
+            "orders/" + order.id + (assign ? "/assign" : "/complete"),
+            role,
+            assign
+              ? { quotes, selected: +data.selected, remark: data.remark }
+              : data,
+          );
+          setOrders(orders.map((o) => (o.id === updated.id ? updated : o)));
+          setMessage(
+            assign ? "已回填，等待销售跟进" : "跟进结果已保存，订单已完成",
+          );
+        }
+      }
+      setSearch("");
+      setFilter("all");
+      open(null);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <header>
+        <div className="wrap bar">
+          <div className="brand">
+            <svg width="35" height="35" viewBox="0 0 36 36">
+              <rect width="36" height="36" rx="11" fill="#007f73" />
+              <path d="M6 20 28 7 21 29 17 21 25 11 14 19Z" fill="white" />
+              <path d="m9 27 6-5" stroke="#9df2d7" strokeWidth="2" />
+            </svg>
+            行舟<span>旅游协作台</span>
+          </div>
+          <nav>
+            {["订单管理", "供应商库"].map((n, i) => (
+              <button
+                key={n}
+                className={directory === !!i ? "active" : ""}
+                onClick={() => navigate(!!i)}
+              >
+                <Icon name={i ? "supplier" : "orders"} />
+                {n}
+              </button>
+            ))}
+          </nav>
+          <div className="roles">
+            {(["sales", "ops"] as const).map((r) => (
+              <button
+                disabled={loading}
+                key={r}
+                className={role === r ? "current" : ""}
+                onClick={() => {
+                  setRole(r);
+                  navigate(directory);
+                  void reload();
+                }}
+              >
+                {r === "sales" ? "销售" : "计调"}
+              </button>
+            ))}
+          </div>
+          <b className="avatar">{sales ? "销" : "调"}</b>
+        </div>
+      </header>
+      <main className="wrap">
+        <div className="heading">
+          <div>
+            <h1>{directory ? "供应商库" : "订单管理"}</h1>
+            <p>
+              {directory
+                ? "保存供应商的服务范围与联系方式，录入后不可修改。"
+                : sales
+                  ? "录入出行需求，跟进计调已回填的订单。"
+                  : "查看销售需求，对比供应商报价并回填方案。"}
+            </p>
+          </div>
+          {(directory ? !sales : sales) && (
+            <button
+              className="primary"
+              disabled={loading}
+              onClick={() => open(directory ? "supplier" : "new")}
+            >
+              <Icon name="plus" />
+              {directory ? "新增供应商" : "新增订单"}
+            </button>
+          )}
+        </div>
+        {!directory && (
+          <section className="cards">
+            {(Object.keys(titles) as (keyof typeof titles)[]).map((k) => (
+              <button
+                key={k}
+                className={"card " + k + (filter === k ? " chosen" : "")}
+                onClick={() => setFilter(k)}
+              >
+                <i>
+                  <Icon name={k} />
+                </i>
+                <div>
+                  {titles[k]}
+                  <strong>
+                    {loading
+                      ? "–"
+                      : k === "all"
+                        ? orders.length
+                        : orders.filter((o) => o.status === k).length}
+                  </strong>
+                </div>
+              </button>
+            ))}
+          </section>
+        )}
+        {!modal && error && <p role="alert">{error}</p>}
+        <section className="panel">
+          <div className="tools">
+            <h2>
+              {directory
+                ? "供应商列表"
+                : filter === "all"
+                  ? "订单列表"
+                  : titles[filter]}
+              <small>{directory ? partners.length : shown.length}</small>
+            </h2>
+            <div className="search">
+              <Icon name="search" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={
+                  directory
+                    ? "搜索供应商、地区、联系人"
+                    : "搜索订单号、客户、目的地"
+                }
+              />
+            </div>
+            <button
+              aria-label="刷新"
+              title="刷新"
+              className="refresh"
+              disabled={loading}
+              onClick={reload}
+            >
+              <Icon name="refresh" />
+            </button>
+          </div>
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  {(directory
+                    ? [
+                        "供应商名称",
+                        "服务地区",
+                        "联系人",
+                        "联系电话",
+                        "服务说明",
+                      ]
+                    : [
+                        "目的地 / 订单号",
+                        "客户",
+                        "出发日期",
+                        "人数 / 天数",
+                        "整团预算",
+                        "订单状态",
+                        "操作",
+                      ]
+                  ).map((t) => (
+                    <th key={t}>{t}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {directory
+                  ? partners.map((s) => (
+                      <tr key={s.id}>
+                        <td>{s.name}</td>
+                        <td>{s.region}</td>
+                        <td>{s.contact}</td>
+                        <td>{s.phone}</td>
+                        <td>{s.notes || "—"}</td>
+                      </tr>
+                    ))
+                  : shown.map((o) => (
+                      <tr key={o.id}>
+                        <td>
+                          <div className="trip">
+                            <Scene name={o.destination} />
+                            <div>
+                              <b>{o.destination}</b>
+                              <small>{code(o.id)}</small>
+                            </div>
+                          </div>
+                        </td>
+                        <td>{o.customer}</td>
+                        <td>{o.departure}</td>
+                        <td>
+                          {o.travelers} 人 · {o.days} 天
+                        </td>
+                        <td>
+                          <b>{money(o.budget)}</b>
+                        </td>
+                        <td>
+                          <span className={"tag " + o.status}>
+                            {titles[o.status]}
+                          </span>
+                        </td>
+                        <td>
+                          <button className="link" onClick={() => open(o)}>
+                            {action(o)}
+                            <Icon name="arrow" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+              </tbody>
+            </table>
+          </div>
+          {(loading || !(directory ? partners : shown).length) && (
+            <p className="empty">
+              {loading ? "正在读取…" : "暂无符合条件的记录"}
+            </p>
+          )}
+        </section>
+      </main>
+      {message && <div role="status">{message}</div>}
+      <dialog
+        ref={dialog}
+        onCancel={(e) => {
+          e.preventDefault();
+          if (!busy) open(null);
+        }}
+      >
+        {modal && (
+          <form onSubmit={submit}>
+            <div className="dialoghead">
+              <h2>
+                {order
+                  ? action(order) + " · " + code(order.id)
+                  : directory
+                    ? "新增供应商"
+                    : "新增订单"}
+              </h2>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label="关闭"
+                onClick={() => open(null)}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+            <div className="content">
+              {modal === "new" ? (
+                <div className="grid">
+                  <Input label="客户姓名" name="customer" max={50} />
+                  <Input label="联系电话" name="phone" max={25} />
+                  <Input
+                    label="目的地"
+                    name="destination"
+                    placeholder="例如 云南 · 大理"
+                  />
+                  <Input label="出发日期" name="departure" type="date" />
+                  <Input label="出行人数" name="travelers" number={10000} />
+                  <Input label="行程天数" name="days" number={365} />
+                  <Input
+                    label="整团预算（元）"
+                    name="budget"
+                    number={2147483647}
+                  />
+                  <Note label="客户需求" name="needs" />
+                </div>
+              ) : modal === "supplier" ? (
+                <div className="grid">
+                  <Input label="供应商名称" name="name" />
+                  <Input label="服务地区" name="region" />
+                  <Input label="联系人" name="contact" max={30} />
+                  <Input label="联系电话" name="phone" max={25} />
+                  <Note label="服务说明" name="notes" />
+                  <p className="wide">保存后不可修改或删除，请核对资料。</p>
+                </div>
+              ) : (
+                order && (
+                  <>
+                    <div className="summary">
+                      <b>
+                        {order.destination} · {order.travelers} 人 ·{" "}
+                        {order.days} 天
+                      </b>
+                      <span className={"tag " + order.status}>
+                        {titles[order.status]}
+                      </span>
+                      <p>
+                        {order.departure} 出发　预算 {money(order.budget)}
+                      </p>
+                      <p>
+                        {order.customer}　{order.phone}
+                      </p>
+                      <p>{order.needs || "无特殊需求"}</p>
+                    </div>
+                    {assign && (
+                      <>
+                        <h3>供应商比价</h3>
+                        <p>填写至少三家整团报价（元），勾选最终供应商。</p>
+                        {suppliers.length < 3 && (
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={() => {
+                              open(null);
+                              navigate(true);
+                            }}
+                          >
+                            前往供应商库补充资料
+                          </button>
+                        )}
+                        {suppliers.map((s) => (
+                          <div key={s.id} className="quote">
+                            <label>
+                              <input
+                                type="radio"
+                                required
+                                name="selected"
+                                value={s.id}
+                              />
+                              <span>
+                                {s.name}
+                                <small>
+                                  {s.region} · {s.contact} {s.phone}
+                                </small>
+                                <small>{s.notes}</small>
+                              </span>
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="2147483647"
+                              aria-label={s.name + "报价"}
+                              name={"p" + s.id}
+                              placeholder="整团报价"
+                            />
+                          </div>
+                        ))}
+                        <Note label="计调回填说明" name="remark" />
+                      </>
+                    )}
+                    {order.quotes && (
+                      <>
+                        <h3>比价结果</h3>
+                        {order.quotes.map((q) => (
+                          <div
+                            key={q.supplierId}
+                            className={
+                              "quote " +
+                              (order.selected === q.supplierId ? "winner" : "")
+                            }
+                          >
+                            <span>
+                              {order.selected === q.supplierId
+                                ? "✓ 已选　"
+                                : ""}
+                              {supplier(q.supplierId)?.name}
+                            </span>
+                            <b>{money(q.price)}</b>
+                          </div>
+                        ))}
+                        <p>计调说明　{order.remark || "无"}</p>
+                      </>
+                    )}
+                    {complete && (
+                      <Note label="客户跟进结果" name="feedback" required />
+                    )}
+                    {order.feedback && (
+                      <>
+                        <h3>客户跟进结果</h3>
+                        <p>{order.feedback}</p>
+                      </>
+                    )}
+                  </>
+                )
+              )}
+              {error && <p role="alert">{error}</p>}
+            </div>
+            <footer>
+              <button type="button" disabled={busy} onClick={() => open(null)}>
+                {order && !assign && !complete ? "关闭" : "取消"}
+              </button>
+              {(!order || assign || complete) && (
+                <button className="primary" disabled={busy || loading}>
+                  {busy
+                    ? "保存中…"
+                    : assign
+                      ? "确认回填"
+                      : complete
+                        ? "完成跟进"
+                        : directory
+                          ? "保存资料"
+                          : "提交订单"}
+                </button>
+              )}
+            </footer>
+          </form>
+        )}
+      </dialog>
+    </>
+  );
+}
