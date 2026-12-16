@@ -14,13 +14,16 @@ travel-desk/
 │       └── suppliers/route.ts         查询和新增供应商
 ├── lib/
 │   ├── api.ts                         pg 连接池、输入校验、角色检查及响应封装
+│   ├── private-order-no.ts            私域平台单号生成与格式校验
 │   └── types.ts                       Role、Order、Supplier、Quote 类型
 ├── db/
-│   ├── init.mjs                       在事务中执行初始化脚本
+│   ├── init.mjs                       在事务中执行初始化与增量迁移
+│   ├── migrations.mjs                 可重复增量迁移：平台列与私域唯一索引
 │   ├── schema.sql                     建表、约束及供应商保护触发器
 │   └── seed.sql                       可选的演示记录
 ├── tests/
 │   ├── flow.mjs                       路由、状态冲突和数据约束测试
+│   ├── orders.mjs                     新订单平台校验、私域生成与迁移测试
 │   ├── ui.mjs                         jsdom 组件与路由联调
 │   └── database.js                    UI 测试专用 PGlite 工作线程
 ├── docs/

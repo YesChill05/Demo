@@ -7,7 +7,7 @@ export const pool = (shared.travelPool ??= new pg.Pool({
 }));
 // Return calendar dates without converting them to a local midnight.
 pg.types.setTypeParser(1082, (value) => value);
-class Failure extends Error {
+export class Failure extends Error {
   status: number;
   constructor(status: number, msg: string) {
     super(msg);

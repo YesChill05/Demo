@@ -49,7 +49,7 @@ test("销售录单 → 计调比价 → 销售跟进", async (t) => {
     budget: 8000,
     destination: "南京",
     platform_order_no: " 0012 ",
-    platform: " 平台甲 ",
+    platform: "飞猪",
   };
   assert.equal((await orders.POST(req(input))).status, 403);
   const order = (await (await orders.POST(req(input, "sales"))).json()).data;
@@ -57,7 +57,7 @@ test("销售录单 → 计调比价 → 销售跟进", async (t) => {
   assert.equal(order.budget, input.budget);
   assert.equal(order.needs, "");
   assert.equal(order.platform_order_no, "0012");
-  assert.equal(order.platform, "平台甲");
+  assert.equal(order.platform, "飞猪");
   const act = (action, data, role) =>
     POST(req(data, role), {
       params: Promise.resolve({ id: String(order.id), action }),
@@ -89,12 +89,12 @@ test("销售录单 → 计调比价 → 销售跟进", async (t) => {
   const assigned = (await (await act("assign", assign)).json()).data;
   assert.equal(assigned.selected, 2);
   assert.equal(assigned.platform_order_no, "0012");
-  assert.equal(assigned.platform, "平台甲");
+  assert.equal(assigned.platform, "飞猪");
   assert.equal((await act("assign", assign)).status, 409);
   const completed = (
     await (await act("complete", { feedback: "已确认" }, "sales")).json()
   ).data;
   assert.equal(completed.status, "done");
   assert.equal(completed.platform_order_no, "0012");
-  assert.equal(completed.platform, "平台甲");
+  assert.equal(completed.platform, "飞猪");
 });
