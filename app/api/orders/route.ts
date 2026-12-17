@@ -3,11 +3,16 @@ import {
   respond,
   body,
   field,
-  phone,
   integer,
   check,
   privateOrderNo,
+  failure,
+  orderClock,
 } from "../../../lib/api.ts";
+import {
+  validateDeparture,
+  validatePhone,
+} from "../../../lib/order-validation.ts";
 import type { Platform } from "../../../lib/types.ts";
 export function GET() {
   return respond(
@@ -18,6 +23,7 @@ export function GET() {
 export function POST(req: Request) {
   return respond(async () => {
     const b = await body(req, "sales");
+    const now = orderClock.now();
     check(
       b.platform === "飞猪" || b.platform === "携程" || b.platform === "私域",
       "请选择平台",
@@ -38,15 +44,11 @@ export function POST(req: Request) {
       );
       platformOrderNo = b.platform_order_no.trim();
     }
-    const date = field(b.departure, 10);
-    check(
-      /^[1-9]\d{3}-\d{2}-\d{2}$/.test(date) &&
-        Number.isFinite(Date.parse(date)) &&
-        new Date(date).toISOString().startsWith(date),
-      "出发日期无效",
-    );
+    const departure = validateDeparture(b.departure, now);
+    if (!departure.ok) failure(departure.error, 400, departure.field);
+    const phone = validatePhone(b.phone);
+    if (!phone.ok) failure(phone.error, 400, phone.field);
     const customer = field(b.customer, 50);
-    const phoneNumber = phone(b.phone);
     const destination = field(b.destination, 80);
     const days = integer(b.days, 365);
     const travelers = integer(b.travelers, 10000);
@@ -60,9 +62,9 @@ export function POST(req: Request) {
           platform,
           platformOrderNo,
           customer,
-          phoneNumber,
+          phone.value,
           destination,
-          date,
+          departure.value,
           days,
           travelers,
           budget,

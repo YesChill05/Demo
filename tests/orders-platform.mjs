@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { pool, privateNoGenerator } from "../lib/api.ts";
+import { pool, privateNoGenerator, orderClock } from "../lib/api.ts";
 import * as orders from "../app/api/orders/route.ts";
 import * as suppliers from "../app/api/suppliers/route.ts";
 
@@ -46,6 +46,11 @@ const privateNoRe =
   /^SY-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 async function connectDb(t, { withSeed = false } = {}) {
+  const originalNow = orderClock.now;
+  orderClock.now = () => new Date("2026-12-17T12:00:00Z");
+  t.after(() => {
+    orderClock.now = originalNow;
+  });
   const db = new PGlite();
   t.after(() => db.close());
   pool.query = (sql, params) =>
@@ -185,7 +190,10 @@ test("接口：校验顺序、两平台 0012、私域生成与 GET 读数", asyn
 
   res = await postOrder({ ...baseOrder, departure: "bad" });
   assert.equal(res.status, 400);
-  assert.deepEqual(await res.json(), { error: "出发日期无效" });
+  assert.deepEqual(await res.json(), {
+    field: "departure",
+    error: "出发日期无效",
+  });
   assert.equal(await countOrders(db), 0);
 
   res = await postOrder(baseOrder);
@@ -285,7 +293,10 @@ test("接口：生成失败、格式不合、并发同号与供应商 409 保持
   };
   let res = await postOrder({ ...privateInput, departure: "bad" });
   assert.equal(res.status, 400);
-  assert.deepEqual(await res.json(), { error: "出发日期无效" });
+  assert.deepEqual(await res.json(), {
+    field: "departure",
+    error: "出发日期无效",
+  });
   assert.equal(calls, 0);
   assert.equal(await countOrders(db), baseline);
 

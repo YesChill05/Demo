@@ -2,11 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { pool } from "../lib/api.ts";
+import { pool, orderClock } from "../lib/api.ts";
 import * as orders from "../app/api/orders/route.ts";
 import * as suppliers from "../app/api/suppliers/route.ts";
 import { POST } from "../app/api/orders/[id]/[action]/route.ts";
 test("销售录单 → 计调比价 → 销售跟进", async (t) => {
+  const originalNow = orderClock.now;
+  orderClock.now = () => new Date("2026-12-17T12:00:00Z");
+  t.after(() => {
+    orderClock.now = originalNow;
+  });
   const db = new PGlite();
   t.after(() => db.close());
   pool.query = (sql, params) =>

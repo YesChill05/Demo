@@ -13,7 +13,8 @@ travel-desk/
 │       │   └── [id]/[action]/route.ts 比价回填和完成跟进
 │       └── suppliers/route.ts         查询和新增供应商
 ├── lib/
-│   ├── api.ts                         pg 连接池、输入校验、角色检查及响应封装
+│   ├── api.ts                         pg 连接池、输入校验、角色检查、时钟及响应封装
+│   ├── order-validation.ts            新增订单日期与电话共享校验（libphonenumber-js/max）
 │   └── types.ts                       Role、Platform、Order、Supplier、Quote 类型
 ├── db/
 │   ├── init.mjs                       在事务中执行初始化脚本
@@ -22,6 +23,7 @@ travel-desk/
 ├── tests/
 │   ├── flow.mjs                       路由、状态冲突和数据约束测试
 │   ├── orders-platform.mjs            订单平台/单号迁移、校验、生成失败与并发测试
+│   ├── order-validation.mjs           日期/电话共享校验、字段错误、跨午夜与回归测试
 │   ├── ui.mjs                         jsdom 组件与路由联调
 │   └── database.js                    UI 测试专用 PGlite 工作线程
 ├── .github/workflows/ci.yml           持续集成：PR、main 与手动补跑检查
@@ -41,7 +43,7 @@ travel-desk/
 1. 首页加载、切换角色和手动刷新时并行查询两张表。客户端按状态和搜索词过滤。新增和回填成功后使用接口返回的记录更新列表。
 2. 计调比价弹窗读取供应商库。每次询价的金额归属具体订单，保存在 orders.quotes 的 JSONB 数组中。orders.selected 通过外键引用 suppliers.id。供应商库不保存订单价格。
 3. 服务端验证所有报价 ID 及最终选择。一次带当前状态条件的 UPDATE 写入比价结果或跟进反馈，并同时推进状态。并发请求中只有第一个符合状态的更新可以生效。
-4. 新增订单在同一事务边界内校验平台、平台订单号及原字段；私域在全部校验通过后、INSERT 前生成一次 `SY-` 加小写 UUIDv4，并与原字段同条 INSERT 落库，唯一索引碰撞返回 500 且零新增。历史订单的 platform 和 platform_order_no 保持 NULL。
+4. 新增订单在同一事务边界内按平台、平台订单号、出发日期、电话及其余原字段顺序校验；日期按北京时间自然日要求严格晚于当天，电话通过 `libphonenumber-js/max` 完整号段校验并保留去首尾空格后的原文本，供应商仍用原电话校验。全部通过后，私域在 INSERT 前生成一次 `SY-` 加小写 UUIDv4，并与原字段同条 INSERT 落库，唯一索引碰撞返回 500 且零新增。历史订单的 platform 和 platform_order_no 保持 NULL。
 5. suppliers 使用数据库触发器阻止 UPDATE、DELETE 和 TRUNCATE。订单详情按 ID 关联只读资料。数据库初始化需要建表、函数和触发器权限；`db/init.mjs` 在事务内执行可重复迁移，失败回滚。
 
 ## 测试范围
