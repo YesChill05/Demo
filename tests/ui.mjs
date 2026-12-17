@@ -859,3 +859,146 @@ test("供应商表单保留原电话规则", async (t) => {
     "123456",
   ]);
 });
+
+test("noValidate 下其余必填项由服务端拒绝零写入，合法输入仍可提交", async (t) => {
+  usePageClock(t, "2026-12-17T12:00:00Z");
+  useServerClock(t, "2026-12-17T12:00:00Z");
+  const h = await harness(t, { seed: false });
+  const { document, dialogOpen, click } = h;
+  const dialogAlert = () =>
+    document.querySelector('dialog [role="alert"]')?.textContent ?? "";
+
+  await click("新增订单");
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("0012");
+  h.fill({ departure: "2026-12-18", phone: "+61 400 000 000" });
+  const baseline = h.requests.length;
+
+  await click("提交订单");
+  assert.equal(dialogOpen(), true);
+  assert.equal(dialogAlert(), "请检查必填项及字段长度");
+  assert.equal(h.requests.length, baseline + 1);
+  assert.equal((await h.list()).length, 0);
+  assert.equal(document.querySelector('select[name="platform"]').value, "飞猪");
+  assert.equal(
+    document.querySelector('[name="platform_order_no"]').value,
+    "0012",
+  );
+  assert.equal(
+    document.querySelector('[name="departure"]').value,
+    "2026-12-18",
+  );
+  assert.equal(
+    document.querySelector('[name="phone"]').value,
+    "+61 400 000 000",
+  );
+
+  h.fill({ customer: "测试甲", destination: "墨尔本", days: 1, travelers: 2 });
+  await click("提交订单");
+  assert.equal(dialogOpen(), true);
+  assert.equal(dialogAlert(), "请输入 1 至 2147483647 的整数");
+  assert.equal(h.requests.length, baseline + 2);
+  assert.equal((await h.list()).length, 0);
+  assert.equal(document.querySelector('[name="customer"]').value, "测试甲");
+  assert.equal(document.querySelector('[name="destination"]').value, "墨尔本");
+  assert.equal(document.querySelector('[name="budget"]').value, "");
+
+  h.fill({ budget: 8000 });
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  assert.equal(h.requests.length, baseline + 3);
+  const created = await h.list();
+  assert.equal(created.length, 1);
+  assert.equal(created[0].departure, "2026-12-18");
+  assert.equal(created[0].phone, "+61 400 000 000");
+  assert.deepEqual(h.cells(0).slice(0, 4), [
+    "墨尔本XZ00001",
+    "飞猪",
+    "0012",
+    "测试甲",
+  ]);
+});
+
+test("noValidate 下空日期与空电话仍走字段提示，原有关闭保护保留", async (t) => {
+  usePageClock(t, "2026-12-17T12:00:00Z");
+  useServerClock(t, "2026-12-17T12:00:00Z");
+  const h = await harness(t, { seed: false });
+  const { document, dialogOpen, dialogText, click } = h;
+  const fieldError = (field) =>
+    document.querySelector("#" + field + "-error")?.textContent ?? "";
+  const focus = () => document.activeElement?.getAttribute("name");
+
+  await click("新增订单");
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("0012");
+  h.fill({ customer: "测试甲", phone: "+61 400 000 000" });
+  const baseline = h.requests.length;
+  await click("提交订单");
+  assert.equal(fieldError("departure"), "出发日期无效");
+  assert.equal(focus(), "departure");
+  assert.equal(dialogOpen(), true);
+  assert.equal(h.requests.length, baseline);
+  assert.equal((await h.list()).length, 0);
+
+  h.fill({ departure: "2026-12-18", phone: "" });
+  await click("提交订单");
+  assert.equal(fieldError("phone"), "联系电话格式错误");
+  assert.equal(focus(), "phone");
+  assert.equal(dialogOpen(), true);
+  assert.equal(h.requests.length, baseline);
+  assert.equal(document.querySelector('[name="customer"]').value, "测试甲");
+  assert.equal((await h.list()).length, 0);
+
+  await click("取消");
+  assert.match(dialogText(), /有未提交修改/);
+  assert.equal(dialogOpen(), true);
+  await click("继续编辑");
+  assert.doesNotMatch(dialogText(), /有未提交修改/);
+  assert.equal(document.querySelector('[name="customer"]').value, "测试甲");
+  assert.equal(
+    document.querySelector('[name="platform_order_no"]').value,
+    "0012",
+  );
+  await click("取消");
+  assert.match(dialogText(), /有未提交修改/);
+  await click("放弃并关闭");
+  assert.equal(dialogOpen(), false);
+  assert.equal((await h.list()).length, 0);
+});
+
+test("国际与大陆号码原文回读：界面详情与接口保留原始排版", async (t) => {
+  usePageClock(t, "2026-12-17T12:00:00Z");
+  useServerClock(t, "2026-12-17T12:00:00Z");
+  const h = await harness(t, { seed: false });
+  const { document, dialogOpen, dialogText, click } = h;
+
+  await click("新增订单");
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("0012");
+  h.fill({ ...sample, phone: "  +61 400-000-000  " });
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  let saved = await h.list();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].phone, "+61 400-000-000");
+  assert.equal(saved[0].departure, "2026-12-18");
+  await click("查看详情");
+  assert.match(dialogText(), /平台 飞猪/);
+  assert.match(dialogText(), /平台订单号 0012/);
+  assert.match(dialogText(), /测试甲　\+61 400-000-000/);
+  await click("关闭");
+
+  await click("新增订单");
+  await h.choosePlatform("携程");
+  await h.typeOrderNo("0020");
+  h.fill({ ...sample, customer: "测试乙", phone: "+86 139 0000 0000" });
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  saved = await h.list();
+  assert.equal(saved.length, 2);
+  assert.equal(saved[0].phone, "+86 139 0000 0000");
+  assert.equal(saved[1].phone, "+61 400-000-000");
+  assert.equal(dialogOpen(), false);
+  await click("查看详情");
+  assert.match(dialogText(), /测试乙　\+86 139 0000 0000/);
+});
