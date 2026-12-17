@@ -1,4 +1,5 @@
 export type Role = "sales" | "ops";
+export type Platform = "飞猪" | "携程" | "私域";
 export type Supplier = {
   id: number;
   name: string;
@@ -19,6 +20,8 @@ export type Order = {
   travelers: number;
   budget: number;
   needs: string;
+  platform: Platform | null;
+  platform_order_no: string | null;
   status: "pending" | "quoted" | "done";
   quotes: Quote[] | null;
   selected: number | null;
