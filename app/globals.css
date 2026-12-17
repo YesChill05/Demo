@@ -420,6 +420,7 @@ label {
   display: grid;
   gap: 7px;
   min-width: 0;
+  align-content: start;
 }
 .wide {
   grid-column: 1/-1;
@@ -429,6 +430,17 @@ label {
   padding-bottom: 10px;
   font-size: 13px;
   color: var(--muted);
+}
+.fielderror {
+  margin-block: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  color: #ae3924;
+  font-size: 12px;
+  line-height: 1.4;
+}
+input[aria-invalid="true"] {
+  border-color: #d57a66;
 }
 .discard {
   display: flex;

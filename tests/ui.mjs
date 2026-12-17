@@ -4,17 +4,60 @@ import { Worker } from "node:worker_threads";
 import { JSDOM } from "jsdom";
 import { createElement, act } from "react";
 
-import { pool, privateNoGenerator } from "../lib/api.ts";
+import { pool, privateNoGenerator, orderClock } from "../lib/api.ts";
 import * as orders from "../app/api/orders/route.ts";
 import * as suppliers from "../app/api/suppliers/route.ts";
 import { POST } from "../app/api/orders/[id]/[action]/route.ts";
 import Home from "../app/page.tsx";
+import { beijingDate } from "../lib/order-validation.ts";
+
+function tomorrowBeijing(now = new Date()) {
+  const date = new Date(beijingDate(now) + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+}
+function usePageClock(t, initial) {
+  const RealDate = globalThis.Date;
+  let current = initial;
+  class FakeDate extends RealDate {
+    constructor(...args) {
+      if (args.length === 0) super(current);
+      else super(...args);
+    }
+    static now() {
+      return new RealDate(current).getTime();
+    }
+  }
+  globalThis.Date = FakeDate;
+  t.after(() => {
+    globalThis.Date = RealDate;
+  });
+  return {
+    set(value) {
+      current = value;
+    },
+  };
+}
+function useServerClock(t, initial) {
+  const original = orderClock.now;
+  orderClock.now = () => new Date(initial);
+  t.after(() => {
+    orderClock.now = original;
+  });
+  return {
+    set(value) {
+      orderClock.now = () => new Date(value);
+    },
+  };
+}
 
 const sample = {
   customer: "测试甲",
   phone: "+61 400 000 000",
   destination: "墨尔本",
-  departure: "2027-06-01",
+  get departure() {
+    return tomorrowBeijing();
+  },
   days: 1,
   travelers: 2,
   budget: 8000,
@@ -52,6 +95,7 @@ async function harness(t, { seed = true } = {}) {
     this.open = true;
   };
   const pending = [];
+  const requests = [];
   function dispatch(path, init) {
     const req = new Request("http://localhost" + path, init);
     if (path === "/api/orders") return orders[req.method](req);
@@ -65,6 +109,7 @@ async function harness(t, { seed = true } = {}) {
     FormData,
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch(...args) {
+      requests.push(String(args[0]));
       const promise = dispatch(...args);
       pending.push(promise);
       return promise;
@@ -150,6 +195,7 @@ async function harness(t, { seed = true } = {}) {
     rows,
     cells,
     list,
+    requests,
   };
 }
 
@@ -180,7 +226,6 @@ test("工作台表单联调：弹窗保背景、提交显示内部编号、计�
     customer: "测试客户",
     phone: "13900000000",
     destination: "南京",
-    departure: "2027-06-01",
     days: 3,
     travelers: 2,
     budget: 8000,
@@ -644,4 +689,173 @@ test("关闭保护覆盖取消、关闭按钮、Esc、遮罩与确认放弃全�
   await click("放弃并关闭");
   assert.equal(dialogOpen(), false);
   assert.equal((await h.list()).length, 7);
+});
+
+test("客户端日期与电话校验：字段旁提示、聚焦、不发请求且保留输入", async (t) => {
+  const h = await harness(t, { seed: false });
+  const { document, dialogOpen, click } = h;
+  usePageClock(t, "2026-12-17T12:00:00Z");
+  useServerClock(t, "2026-12-17T12:00:00Z");
+
+  await click("新增订单");
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("0012");
+  h.fill({
+    ...sample,
+    departure: "2026-12-16",
+    phone: "+61 400 000 000",
+  });
+  const baselineRequests = h.requests.length;
+  const focus = () => document.activeElement?.getAttribute("name");
+  const fieldError = (field) =>
+    document.querySelector("#" + field + "-error")?.textContent ?? "";
+
+  await click("提交订单");
+  assert.equal(fieldError("departure"), "出发日期最早为北京时间明天");
+  assert.equal(focus(), "departure");
+  assert.equal(dialogOpen(), true);
+  assert.equal(
+    document.querySelector('[name="departure"]').value,
+    "2026-12-16",
+  );
+  assert.equal(document.querySelector('[name="customer"]').value, "测试甲");
+  assert.equal(h.requests.length, baselineRequests);
+  assert.equal((await h.list()).length, 0);
+
+  h.fill({ departure: "2026-12-17" });
+  await click("提交订单");
+  assert.equal(fieldError("departure"), "出发日期最早为北京时间明天");
+  assert.equal(focus(), "departure");
+  assert.equal(dialogOpen(), true);
+  assert.equal(h.requests.length, baselineRequests);
+  assert.equal((await h.list()).length, 0);
+
+  h.fill({ departure: "2026-02-29" });
+  await click("提交订单");
+  assert.equal(fieldError("departure"), "出发日期无效");
+  assert.equal(focus(), "departure");
+  assert.equal(dialogOpen(), true);
+  assert.equal(h.requests.length, baselineRequests);
+  assert.equal((await h.list()).length, 0);
+
+  h.fill({ departure: "2026-12-18", phone: "123456" });
+  await click("提交订单");
+  assert.equal(fieldError("phone"), "联系电话格式错误");
+  assert.equal(focus(), "phone");
+  assert.equal(dialogOpen(), true);
+  assert.equal(document.querySelector('[name="phone"]').value, "123456");
+  assert.equal(h.requests.length, baselineRequests);
+  assert.equal((await h.list()).length, 0);
+
+  for (const phone of ["abc", "+61", "400 000 000"]) {
+    h.fill({ phone });
+    await click("提交订单");
+    assert.equal(fieldError("phone"), "联系电话格式错误");
+    assert.equal(focus(), "phone");
+    assert.equal(dialogOpen(), true);
+    assert.equal(document.querySelector('[name="phone"]').value, phone);
+    assert.equal(h.requests.length, baselineRequests);
+  }
+  assert.equal((await h.list()).length, 0);
+
+  h.fill({ phone: "139 0000 0000" });
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  const created = await h.list();
+  assert.equal(created.length, 1);
+  assert.equal(created[0].phone, "139 0000 0000");
+  assert.equal(created[0].departure, "2026-12-18");
+  assert.equal(h.requests.length, baselineRequests + 1);
+});
+
+test("跨午夜：页面与接口按北京时间重验 18 日并在服务端跨日拒绝时定位字段", async (t) => {
+  const h = await harness(t, { seed: false });
+  const { document, dialogOpen, click } = h;
+  const pageClock = usePageClock(t, "2026-12-17T15:59:59Z");
+  const serverClock = useServerClock(t, "2026-12-17T15:59:59Z");
+  const fieldError = (field) =>
+    document.querySelector("#" + field + "-error")?.textContent ?? "";
+  const focus = () => document.activeElement?.getAttribute("name");
+
+  await click("新增订单");
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("0012");
+  h.fill({
+    ...sample,
+    departure: "2026-12-18",
+    phone: "+61 400 000 000",
+  });
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  assert.equal((await h.list()).length, 1);
+
+  pageClock.set("2026-12-17T16:00:00Z");
+  serverClock.set("2026-12-17T16:00:00Z");
+  await click("新增订单");
+  await h.choosePlatform("飞猪");
+  await h.typeOrderNo("0012");
+  h.fill({
+    ...sample,
+    departure: "2026-12-18",
+    phone: "+61 400 000 000",
+  });
+  const beforeClientReject = h.requests.length;
+  await click("提交订单");
+  assert.equal(fieldError("departure"), "出发日期最早为北京时间明天");
+  assert.equal(focus(), "departure");
+  assert.equal(dialogOpen(), true);
+  assert.equal(
+    document.querySelector('[name="departure"]').value,
+    "2026-12-18",
+  );
+  assert.equal(h.requests.length, beforeClientReject);
+  assert.equal((await h.list()).length, 1);
+
+  pageClock.set("2026-12-17T15:59:59Z");
+  serverClock.set("2026-12-17T16:00:00Z");
+  await click("提交订单");
+  assert.equal(fieldError("departure"), "出发日期最早为北京时间明天");
+  assert.equal(focus(), "departure");
+  assert.equal(dialogOpen(), true);
+  assert.equal(
+    document.querySelector('[name="departure"]').value,
+    "2026-12-18",
+  );
+  assert.equal(document.querySelector('[name="customer"]').value, "测试甲");
+  assert.equal(h.requests.length, beforeClientReject + 1);
+  assert.equal((await h.list()).length, 1);
+
+  pageClock.set("2026-12-17T16:00:00Z");
+  h.fill({ departure: "2026-12-19" });
+  await click("提交订单");
+  assert.equal(dialogOpen(), false);
+  assert.equal((await h.list()).length, 2);
+});
+
+test("供应商表单保留原电话规则", async (t) => {
+  const h = await harness(t);
+  const { document, dialogOpen, click } = h;
+  await click("计调");
+  await click("供应商库");
+  await click("新增供应商");
+  h.fill({
+    name: "测试供应商",
+    region: "全国",
+    contact: "王",
+    phone: "abc",
+    notes: "",
+  });
+  await click("保存资料");
+  assert.equal(dialogOpen(), true);
+  assert.equal(h.alertText(), "联系电话格式错误");
+  assert.equal(document.querySelector('[name="phone"]').value, "abc");
+  h.fill({ phone: "123456" });
+  await click("保存资料");
+  assert.equal(dialogOpen(), false);
+  assert.deepEqual(h.cells(0).slice(0, 4), [
+    "测试供应商",
+    "全国",
+    "王",
+    "123456",
+  ]);
 });

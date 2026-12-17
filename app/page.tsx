@@ -2,6 +2,11 @@
 import { useState, useEffect, useRef } from "react";
 import type { Platform, Role, Order, Supplier } from "../lib/types";
 import { Icon, Scene } from "./art";
+import {
+  beijingDate,
+  validateDeparture,
+  validatePhone,
+} from "../lib/order-validation.ts";
 const titles = {
   all: "全部订单",
   pending: "待计调",
@@ -11,6 +16,12 @@ const titles = {
 const money = (n: number) => "¥" + n.toLocaleString("zh-CN");
 const code = (n: number) => "XZ" + String(n).padStart(5, "0");
 const platforms = ["飞猪", "携程", "私域"] as const;
+type ApiError = Error & { field?: string; status?: number };
+function tomorrowBeijing(now = new Date()) {
+  const date = new Date(beijingDate(now) + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+}
 async function api(path: string, role?: Role, data?: object) {
   const res = await fetch(
     "/api/" + path,
@@ -23,7 +34,12 @@ async function api(path: string, role?: Role, data?: object) {
       : { cache: "no-store" },
   );
   const json = await res.json();
-  if (!res.ok) throw Error(json.error);
+  if (!res.ok) {
+    const failure = Error(json.error) as ApiError;
+    if (typeof json.field === "string") failure.field = json.field;
+    failure.status = res.status;
+    throw failure;
+  }
   return json.data;
 }
 function Input({
@@ -33,6 +49,9 @@ function Input({
   number,
   placeholder,
   type = "text",
+  min,
+  error,
+  onChange,
 }: {
   label: string;
   name: string;
@@ -40,6 +59,9 @@ function Input({
   number?: number;
   placeholder?: string;
   type?: string;
+  min?: string;
+  error?: string;
+  onChange?: React.ChangeEventHandler<HTMLInputElement>;
 }) {
   return (
     <label>
@@ -49,10 +71,18 @@ function Input({
         name={name}
         type={number ? "number" : type}
         maxLength={max}
-        min={number ? 1 : undefined}
+        min={number ? 1 : min}
         max={number}
         placeholder={placeholder || "请输入" + label}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? name + "-error" : undefined}
+        onChange={onChange}
       />
+      {error && (
+        <span id={name + "-error"} className="fielderror" role="alert">
+          {error}
+        </span>
+      )}
     </label>
   );
 }
@@ -92,6 +122,10 @@ export default function Home() {
   const [platform, setPlatform] = useState<Platform | "">(""),
     [platformOrderNo, setPlatformOrderNo] = useState(""),
     [askDiscard, setAskDiscard] = useState(false);
+  const [fieldError, setFieldError] = useState<{
+    field: "departure" | "phone";
+    message: string;
+  } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const sales = role === "sales";
   const order = typeof modal === "object" ? modal : null;
@@ -165,8 +199,19 @@ export default function Home() {
   }
   function open(value: typeof modal) {
     setError("");
+    setFieldError(null);
     if (value === "new" || value === null) resetNewOrder();
     setModal(value);
+  }
+  function clearFieldError(field: "departure" | "phone") {
+    if (fieldError?.field === field) setFieldError(null);
+  }
+  function showFieldError(field: "departure" | "phone", message: string) {
+    setError("");
+    setFieldError({ field, message });
+    dialog.current
+      ?.querySelector<HTMLInputElement>('[name="' + field + '"]')
+      ?.focus();
   }
   function formDirty() {
     if (modal !== "new") return false;
@@ -206,6 +251,9 @@ export default function Home() {
     if (busy || askDiscard) return;
     const data = Object.fromEntries(new FormData(e.currentTarget));
     setError("");
+    setFieldError(null);
+    let departureValue = data.departure;
+    let phoneValue = data.phone;
     if (modal === "new") {
       if (platform !== "飞猪" && platform !== "携程" && platform !== "私域") {
         setError("请选择平台");
@@ -220,6 +268,18 @@ export default function Home() {
         setError("请填写平台订单号");
         return;
       }
+      const departure = validateDeparture(data.departure, new Date());
+      if (!departure.ok) {
+        showFieldError(departure.field, departure.error);
+        return;
+      }
+      departureValue = departure.value;
+      const phone = validatePhone(data.phone);
+      if (!phone.ok) {
+        showFieldError(phone.field, phone.error);
+        return;
+      }
+      phoneValue = phone.value;
     }
     setBusy(true);
     try {
@@ -234,9 +294,9 @@ export default function Home() {
           const payload: Record<string, unknown> = {
             platform: selected,
             customer: data.customer,
-            phone: data.phone,
+            phone: phoneValue,
             destination: data.destination,
-            departure: data.departure,
+            departure: departureValue,
             days: +data.days,
             travelers: +data.travelers,
             budget: +data.budget,
@@ -270,7 +330,15 @@ export default function Home() {
       setFilter("all");
       open(null);
     } catch (e) {
-      setError((e as Error).message);
+      const failure = e as ApiError;
+      if (
+        modal === "new" &&
+        (failure.field === "departure" || failure.field === "phone")
+      ) {
+        showFieldError(failure.field, failure.message);
+      } else {
+        setError(failure.message);
+      }
     } finally {
       setBusy(false);
     }
@@ -496,7 +564,7 @@ export default function Home() {
         onClose={handleDialogClose}
       >
         {modal && (
-          <form onSubmit={submit}>
+          <form onSubmit={submit} noValidate={modal === "new"}>
             <div className="dialoghead">
               <h2>
                 {order
@@ -566,13 +634,34 @@ export default function Home() {
                     </label>
                   )}
                   <Input label="客户姓名" name="customer" max={50} />
-                  <Input label="联系电话" name="phone" max={25} />
+                  <Input
+                    label="联系电话"
+                    name="phone"
+                    max={25}
+                    error={
+                      fieldError?.field === "phone"
+                        ? fieldError.message
+                        : undefined
+                    }
+                    onChange={() => clearFieldError("phone")}
+                  />
                   <Input
                     label="目的地"
                     name="destination"
                     placeholder="例如 云南 · 大理"
                   />
-                  <Input label="出发日期" name="departure" type="date" />
+                  <Input
+                    label="出发日期"
+                    name="departure"
+                    type="date"
+                    min={tomorrowBeijing()}
+                    error={
+                      fieldError?.field === "departure"
+                        ? fieldError.message
+                        : undefined
+                    }
+                    onChange={() => clearFieldError("departure")}
+                  />
                   <Input label="出行人数" name="travelers" number={10000} />
                   <Input label="行程天数" name="days" number={365} />
                   <Input
